@@ -25,6 +25,7 @@ import org.openedx.core.module.db.DownloadDao
 import org.openedx.core.module.db.DownloadModel
 import org.openedx.core.module.db.DownloadModelEntity
 import org.openedx.core.module.db.DownloadedState
+import org.openedx.core.module.db.FileType
 import org.openedx.core.module.download.AbstractDownloader.DownloadResult
 import org.openedx.core.module.download.CurrentProgress
 import org.openedx.core.module.download.DownloadHelper
@@ -169,23 +170,21 @@ class DownloadWorker(
                     logEvent(DownloadsAnalyticsEvent.DOWNLOAD_COMPLETED)
                     val updatedModel = downloadHelper.updateDownloadStatus(downloadTask)
                     if (updatedModel == null) {
-                        downloadDao.removeDownloadModel(downloadTask.id)
+                        removeTask(downloadTask)
                         downloadError.add(downloadTask)
-                    } else {
-                        downloadDao.updateDownloadModel(
-                            DownloadModelEntity.createFrom(updatedModel)
-                        )
+                    } else if (downloadDao.updateDownloadModel(DownloadModelEntity.createFrom(updatedModel)) == 0) {
+                        downloadHelper.deleteFiles(updatedModel) // the learner deleted the row during the unpack
                     }
                 }
 
                 DownloadResult.CANCELED -> {
                     logEvent(DownloadsAnalyticsEvent.DOWNLOAD_CANCELLED)
-                    downloadDao.removeDownloadModel(downloadTask.id)
+                    removeTask(downloadTask)
                 }
 
                 DownloadResult.ERROR -> {
                     logEvent(DownloadsAnalyticsEvent.DOWNLOAD_ERROR)
-                    downloadDao.removeDownloadModel(downloadTask.id)
+                    removeTask(downloadTask)
                     downloadError.add(downloadTask)
                 }
             }
@@ -202,6 +201,12 @@ class DownloadWorker(
                 newDownload()
             }
         }
+    }
+
+    /** Removes the row of [task]; a block's files go with it, a video's stay as before. */
+    private suspend fun removeTask(task: DownloadModel) {
+        downloadDao.removeDownloadModel(task.id)
+        if (task.type == FileType.X_BLOCK) downloadHelper.deleteFiles(task)
     }
 
     @RequiresApi(Build.VERSION_CODES.O)

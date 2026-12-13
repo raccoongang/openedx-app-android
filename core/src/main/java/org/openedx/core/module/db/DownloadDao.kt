@@ -18,8 +18,9 @@ interface DownloadDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDownloadModel(downloadModelEntities: List<DownloadModelEntity>)
 
+    /** Returns the number of rows updated: 0 when the row no longer exists. */
     @Update(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun updateDownloadModel(downloadModelEntity: DownloadModelEntity)
+    suspend fun updateDownloadModel(downloadModelEntity: DownloadModelEntity): Int
 
     @Query("SELECT * FROM download_model")
     fun getAllDataFlow(): Flow<List<DownloadModelEntity>>

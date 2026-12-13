@@ -6,6 +6,8 @@ import org.openedx.core.instance.StorageNamespaceProvider
 import org.openedx.core.module.db.DownloadModel
 import org.openedx.core.module.db.DownloadedState
 import org.openedx.core.module.db.FileType
+import org.openedx.core.utils.PARTIAL_SUFFIX
+import org.openedx.core.utils.PREVIOUS_SUFFIX
 import org.openedx.core.utils.Sha1Util
 import org.openedx.core.utils.unzipFile
 import org.openedx.foundation.utils.FileUtil
@@ -97,7 +99,8 @@ class DownloadHelper(
             }
 
             FileType.X_BLOCK -> {
-                val unzippedFolderPath = fileUtil.unzipFile(downloadModel.path) ?: return null
+                val unzippedFolderPath =
+                    unzipFile(File(downloadModel.path), File(downloadModel.path + UNPACKED)) ?: return null
                 downloadModel.copy(
                     downloadedState = DownloadedState.DOWNLOADED,
                     size = calculateDirectorySize(File(unzippedFolderPath)),
@@ -107,8 +110,20 @@ class DownloadHelper(
         }
     }
 
-    private companion object {
-        const val INSTANCES_FOLDER = "instances"
+    /**
+     * Deletes the files of [downloadModel]: a video's file; a block's archive, its unpacked folder and what an
+     * interrupted unpack left beside it, whichever exist. A path that is not inside the download folder once `..` and
+     * links are resolved is left alone.
+     */
+    fun deleteFiles(downloadModel: DownloadModel) {
+        val folder = fileUtil.getExternalAppDir().canonicalPath + File.separator
+        val paths = when (downloadModel.type) {
+            FileType.VIDEO -> listOf(downloadModel.path)
+            FileType.X_BLOCK -> downloadModel.path.removeSuffix(UNPACKED).let {
+                listOf(it, it + UNPACKED, it + UNPACKED + PARTIAL_SUFFIX, it + UNPACKED + PREVIOUS_SUFFIX)
+            }
+        }
+        paths.map(::File).filter { it.canonicalPath.startsWith(folder) }.forEach { it.deleteRecursively() }
     }
 
     private fun calculateDirectorySize(directory: File): Long {
@@ -121,5 +136,12 @@ class DownloadHelper(
                 file.length()
             }
         } ?: 0
+    }
+
+    private companion object {
+        const val INSTANCES_FOLDER = "instances"
+
+        /** A block's archive `<sha1>.zip` unpacks to `<sha1>.zip-unzipped`. */
+        const val UNPACKED = "-unzipped"
     }
 }

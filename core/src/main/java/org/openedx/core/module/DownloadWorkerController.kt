@@ -4,22 +4,25 @@ import android.content.Context
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.openedx.core.instance.StorageNamespaceProvider
 import org.openedx.core.module.db.DownloadDao
 import org.openedx.core.module.db.DownloadModel
 import org.openedx.core.module.db.DownloadModelEntity
 import org.openedx.core.module.db.DownloadedState
+import org.openedx.core.module.download.DownloadHelper
 import org.openedx.core.module.download.FileDownloader
-import java.io.File
 
 class DownloadWorkerController(
     context: Context,
     private val downloadDao: DownloadDao,
     private val fileDownloader: FileDownloader,
     private val namespaces: StorageNamespaceProvider,
+    private val downloadHelper: DownloadHelper,
 ) {
 
     private val workManager = WorkManager.getInstance(context)
@@ -71,10 +74,12 @@ class DownloadWorkerController(
             if (downloadModel.downloadedState == DownloadedState.DOWNLOADING) {
                 hasDownloading = true
             }
-            try {
-                File(downloadModel.path).delete()
-            } catch (e: Exception) {
-                e.printStackTrace()
+            withContext(Dispatchers.IO) {
+                try {
+                    downloadHelper.deleteFiles(downloadModel)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
             }
         }
 
