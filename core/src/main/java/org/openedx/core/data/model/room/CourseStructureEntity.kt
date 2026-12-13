@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import org.openedx.core.data.model.SharedArchive
 import org.openedx.core.data.model.room.discovery.CertificateDb
 import org.openedx.core.data.model.room.discovery.CoursewareAccessDb
 import org.openedx.core.data.model.room.discovery.ProgressDb
@@ -43,6 +44,8 @@ data class CourseStructureEntity(
     val isSelfPaced: Boolean,
     @Embedded
     val progress: ProgressDb,
+    @ColumnInfo("shared_archives", defaultValue = "[]")
+    val sharedArchives: List<SharedArchive>,
 ) {
 
     fun mapToDomain(): CourseStructure {
@@ -65,3 +68,9 @@ data class CourseStructureEntity(
         )
     }
 }
+
+/** The `shared_archives` column of a course's cached structure, read without its blocks. */
+data class CourseSharedArchives(
+    @ColumnInfo("shared_archives")
+    val sharedArchives: List<SharedArchive>,
+)

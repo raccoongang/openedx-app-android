@@ -14,6 +14,8 @@ data class DownloadModel(
     val type: FileType,
     val downloadedState: DownloadedState,
     val lastModified: String? = null,
+    /** For a block: the shared archives its course listed when it was downloaded, which its page loads. */
+    val sharedArchiveIds: List<String> = emptyList(),
 ) : Parcelable
 
 enum class DownloadedState {

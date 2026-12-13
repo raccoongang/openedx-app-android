@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import org.openedx.core.data.model.room.CourseEnrollmentDetailsEntity
 import org.openedx.core.data.model.room.CourseProgressEntity
+import org.openedx.core.data.model.room.CourseSharedArchives
 import org.openedx.core.data.model.room.CourseStructureEntity
 import org.openedx.core.data.model.room.VideoProgressEntity
 
@@ -15,6 +16,10 @@ interface CourseDao {
 
     @Query("SELECT * FROM course_structure_table WHERE id=:id")
     suspend fun getCourseStructureById(id: String): CourseStructureEntity?
+
+    /** Null when the course's structure is not cached. */
+    @Query("SELECT shared_archives FROM course_structure_table WHERE id=:id")
+    suspend fun getSharedArchives(id: String): CourseSharedArchives?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCourseStructureEntity(vararg courseStructureEntity: CourseStructureEntity)

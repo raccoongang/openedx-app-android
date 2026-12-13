@@ -3,6 +3,7 @@ package org.openedx.course.data.storage
 import androidx.room.TypeConverter
 import com.google.common.reflect.TypeToken
 import com.google.gson.Gson
+import org.openedx.core.data.model.SharedArchive
 import org.openedx.core.data.model.room.BlockDb
 import org.openedx.core.data.model.room.GradingPolicyDb
 import org.openedx.core.data.model.room.SectionScoreDb
@@ -75,6 +76,13 @@ class CourseConverter {
             value,
             object : TypeToken<List<GradingPolicyDb.AssignmentPolicyDb>>() {}.type
         )
+
+    @TypeConverter
+    fun fromSharedArchives(value: List<SharedArchive>): String = Gson().toJson(value)
+
+    @TypeConverter
+    fun toSharedArchives(value: String): List<SharedArchive> =
+        Gson().fromJson(value, object : TypeToken<List<SharedArchive>>() {}.type)
 
     @TypeConverter
     fun fromGradeRangeMap(value: Map<String, Float>?): String =

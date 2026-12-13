@@ -5,6 +5,7 @@ import androidx.room.Room
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import org.openedx.core.data.storage.CourseDao
 import org.openedx.core.instance.InstanceDatabases
 import org.openedx.core.instance.InstanceProvider
 import org.openedx.core.instance.StorageNamespace
@@ -42,6 +43,8 @@ class InstanceDatabaseProvider(
     }
 
     override fun downloadDao(namespace: StorageNamespace): DownloadDao = database(namespace).downloadDao()
+
+    override fun courseDao(namespace: StorageNamespace): CourseDao = database(namespace).courseDao()
 
     private fun build(namespace: StorageNamespace): AppDatabase {
         return Room.databaseBuilder(context, AppDatabase::class.java, databaseName(namespace))

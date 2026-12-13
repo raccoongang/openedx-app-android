@@ -30,6 +30,7 @@ import org.openedx.core.data.api.CourseApi
 import org.openedx.core.data.model.CourseStructureModel
 import org.openedx.core.data.model.room.CourseEnrollmentDetailsEntity
 import org.openedx.core.data.model.room.CourseProgressEntity
+import org.openedx.core.data.model.room.CourseSharedArchives
 import org.openedx.core.data.model.room.CourseStructureEntity
 import org.openedx.core.data.model.room.VideoProgressEntity
 import org.openedx.core.data.storage.CorePreferences
@@ -474,6 +475,8 @@ class CourseRepositoryFreshTest {
         ) = Unit
 
         override suspend fun getCourseProgressById(id: String): CourseProgressEntity? = null
+
+        override suspend fun getSharedArchives(id: String): CourseSharedArchives? = null
     }
 
     private companion object {

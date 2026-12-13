@@ -1,5 +1,6 @@
 package org.openedx.core.instance
 
+import org.openedx.core.data.storage.CourseDao
 import org.openedx.core.module.db.DownloadDao
 
 /**
@@ -9,4 +10,5 @@ import org.openedx.core.module.db.DownloadDao
  */
 interface InstanceDatabases {
     fun downloadDao(namespace: StorageNamespace): DownloadDao
+    fun courseDao(namespace: StorageNamespace): CourseDao
 }

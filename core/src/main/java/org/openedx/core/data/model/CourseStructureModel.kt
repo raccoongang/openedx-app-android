@@ -43,6 +43,8 @@ data class CourseStructureModel(
     var isSelfPaced: Boolean?,
     @SerializedName("course_progress")
     val progress: Progress?,
+    @SerializedName("shared_archives")
+    val sharedArchives: List<SharedArchive>?,
 ) {
     fun mapToDomain(): CourseStructure {
         return CourseStructure(
@@ -83,6 +85,7 @@ data class CourseStructureModel(
             certificate = certificate?.mapToRoomEntity(),
             isSelfPaced = isSelfPaced ?: false,
             progress = progress?.mapToRoomEntity() ?: ProgressDb.DEFAULT_PROGRESS,
+            sharedArchives = sharedArchives.orEmpty(),
         )
     }
 }

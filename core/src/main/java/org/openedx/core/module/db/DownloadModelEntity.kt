@@ -24,7 +24,9 @@ data class DownloadModelEntity(
     @ColumnInfo("downloadedState")
     val downloadedState: String,
     @ColumnInfo("lastModified")
-    val lastModified: String?
+    val lastModified: String?,
+    @ColumnInfo("shared_archive_ids", defaultValue = "[]")
+    val sharedArchiveIds: List<String> = emptyList(),
 ) {
 
     fun mapToDomain() = DownloadModel(
@@ -36,7 +38,8 @@ data class DownloadModelEntity(
         url,
         FileType.valueOf(type),
         DownloadedState.valueOf(downloadedState),
-        lastModified
+        lastModified,
+        sharedArchiveIds,
     )
 
     companion object {
@@ -52,7 +55,8 @@ data class DownloadModelEntity(
                     url,
                     type.name,
                     downloadedState.name,
-                    lastModified
+                    lastModified,
+                    sharedArchiveIds,
                 )
             }
         }

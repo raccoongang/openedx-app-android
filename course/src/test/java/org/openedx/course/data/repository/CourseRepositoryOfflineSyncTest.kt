@@ -8,6 +8,7 @@ import org.junit.Test
 import org.openedx.core.data.api.CourseApi
 import org.openedx.core.data.model.room.OfflineXBlockProgress
 import org.openedx.core.data.model.room.XBlockProgressData
+import org.openedx.core.data.storage.CourseDao
 import org.openedx.core.instance.Instance
 import org.openedx.core.instance.InstanceDatabases
 import org.openedx.core.instance.StorageNamespace
@@ -30,6 +31,7 @@ class CourseRepositoryOfflineSyncTest {
     private val selection = Selection(alpha)
     private val databases = object : InstanceDatabases {
         override fun downloadDao(namespace: StorageNamespace) = if (namespace == alpha) alphaDao else betaDao
+        override fun courseDao(namespace: StorageNamespace) = mockk<CourseDao>(relaxed = true)
     }
 
     private fun progress(blockId: String) =

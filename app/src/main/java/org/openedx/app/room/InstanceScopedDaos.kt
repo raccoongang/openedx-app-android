@@ -34,6 +34,8 @@ class InstanceScopedCourseDao(private val databases: InstanceDatabaseProvider) :
 
     override suspend fun getCourseStructureById(id: String) = dao.getCourseStructureById(id)
 
+    override suspend fun getSharedArchives(id: String) = dao.getSharedArchives(id)
+
     override suspend fun insertCourseStructureEntity(vararg courseStructureEntity: CourseStructureEntity) =
         dao.insertCourseStructureEntity(*courseStructureEntity)
 

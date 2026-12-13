@@ -160,15 +160,19 @@ class DownloadWorker(
             )
             logEvent(DownloadsAnalyticsEvent.DOWNLOAD_STARTED)
             File(downloadTask.path).parentFile?.mkdirs()
-            val downloadResult = fileDownloader.download(
-                downloadTask.url,
-                downloadTask.path,
-                RequestInstance(namespace.instanceKey),
-            )
+            val site = RequestInstance(namespace.instanceKey)
+            val (sharedResult, sharedArchiveIds) =
+                downloadHelper.fetchSharedArchives(downloadTask, fileDownloader, databases.courseDao(namespace), site)
+            val downloadResult = if (sharedResult == DownloadResult.SUCCESS) {
+                fileDownloader.download(downloadTask.url, downloadTask.path, site)
+            } else {
+                sharedResult
+            }
             when (downloadResult) {
                 DownloadResult.SUCCESS -> {
                     logEvent(DownloadsAnalyticsEvent.DOWNLOAD_COMPLETED)
-                    val updatedModel = downloadHelper.updateDownloadStatus(downloadTask)
+                    val updatedModel =
+                        downloadHelper.updateDownloadStatus(downloadTask.copy(sharedArchiveIds = sharedArchiveIds))
                     if (updatedModel == null) {
                         removeTask(downloadTask)
                         downloadError.add(downloadTask)
@@ -190,6 +194,8 @@ class DownloadWorker(
             }
             newDownload()
         } else {
+            // The site's queue is done: no download of it is fetching or unpacking a shared archive.
+            downloadHelper.deleteUnusedSharedArchives(downloadDao, databases.courseDao(namespace), namespace)
             if (downloadError.isNotEmpty() && isForSelectedSite) {
                 notifier.send(DownloadFailed(downloadError))
             }

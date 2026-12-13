@@ -1,5 +1,8 @@
 package org.openedx.core.module.download
 
+import com.google.gson.Gson
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
@@ -14,11 +17,19 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.openedx.core.instance.RequestInstance
 import org.openedx.core.instance.StorageNamespace
 import org.openedx.core.instance.StorageNamespaceProvider
+import org.openedx.core.data.model.CourseStructureModel
+import org.openedx.core.data.model.SharedArchive
+import org.openedx.core.data.model.room.CourseSharedArchives
+import org.openedx.core.data.storage.CourseDao
+import org.openedx.core.module.db.DownloadDao
 import org.openedx.core.module.db.DownloadModel
+import org.openedx.core.module.db.DownloadModelEntity
 import org.openedx.core.module.db.DownloadedState
 import org.openedx.core.module.db.FileType
+import org.openedx.core.module.download.AbstractDownloader.DownloadResult
 import org.openedx.foundation.utils.FileUtil
 import java.io.File
 import java.nio.file.Files
@@ -33,6 +44,16 @@ class DownloadHelperTest {
 
     private lateinit var downloads: File
     private lateinit var helper: DownloadHelper
+    private val courseDao = mockk<CourseDao> { coEvery { getSharedArchives(any()) } returns null }
+    private val downloadDao = mockk<DownloadDao>()
+
+    /** Writes a shared archive of one file wherever it is asked to download one. */
+    private val downloader = mockk<AbstractDownloader> {
+        coEvery { download(any(), any(), any()) } coAnswers {
+            zip(File(secondArg<String>()).toRelativeString(downloads), "index.js" to "js")
+            DownloadResult.SUCCESS
+        }
+    }
 
     @Before
     fun setUp() {
@@ -186,6 +207,183 @@ class DownloadHelperTest {
         assertTrue(sibling.exists())
     }
 
+    @Test
+    fun `the blocks response's shared archives reach the cache`() {
+        val archive = """{"id": "a87e", "file_url": "$URL", "file_size": 3}"""
+        val response = parse("""{"root": "r", "blocks": {}, "shared_archives": [$archive]}""")
+
+        assertEquals(listOf(SharedArchive("a87e", URL, 3)), response.mapToRoomEntity().sharedArchives)
+    }
+
+    @Test
+    fun `a blocks response without shared archives gives none`() {
+        val response = parse("""{"root": "r", "blocks": {}}""")
+
+        assertEquals(emptyList<SharedArchive>(), response.mapToRoomEntity().sharedArchives)
+    }
+
+    @Test
+    fun `entries without an id or without a URL are read without throwing and fail the block`() {
+        val noId = parse("""{"root": "r", "blocks": {}, "shared_archives": [{"file_url": "$URL/a87e"}]}""")
+        val noUrl = parse("""{"root": "r", "blocks": {}, "shared_archives": [{"id": "a87e"}]}""")
+        cache(COURSE, noId)
+        cache(OTHER_COURSE, noUrl)
+
+        assertEquals(DownloadResult.ERROR, fetch().first)
+        assertEquals(DownloadResult.ERROR, fetch(block().copy(courseId = OTHER_COURSE)).first)
+        coVerify(exactly = 0) { downloader.download(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a missing shared archive is downloaded and unpacked into shared, its id`() {
+        listShared(COURSE, "a87e")
+
+        assertEquals(DownloadResult.SUCCESS to listOf("a87e"), fetch())
+        assertEquals("js", File(downloads, "shared/a87e/index.js").readText())
+        assertEquals(listOf("a87e"), File(downloads, "shared").list()!!.toList())
+        coVerify { downloader.download("$URL/a87e", any(), RequestInstance("site")) }
+    }
+
+    @Test
+    fun `a site's shared archive goes beside that site's block archives, not another site's`() {
+        listShared(COURSE, "a87e")
+        val siteFolder = File(downloads, "instances/site").apply { mkdirs() }
+
+        fetch(block(File(siteFolder, "block.zip")))
+
+        assertEquals("js", File(siteFolder, "shared/a87e/index.js").readText())
+        assertFalse(File(downloads, "shared").exists())
+    }
+
+    @Test
+    fun `the clean-up of one site leaves another site's shared archives alone`() {
+        coEvery { downloadDao.readAllData() } returns emptyList()
+        folder("shared/a87e", "index.js" to "js")
+        val siteFolder = File(downloads, "instances/site/shared/b1c2").apply { mkdirs() }
+
+        runBlocking { helper.deleteUnusedSharedArchives(downloadDao, courseDao, StorageNamespace(null)) }
+
+        assertFalse(File(downloads, "shared/a87e").exists())
+        assertTrue(siteFolder.exists())
+    }
+
+    @Test
+    fun `a shared archive on the device is not fetched again, whichever course lists it`() {
+        listShared(COURSE, "a87e")
+        listShared(OTHER_COURSE, "a87e")
+
+        fetch()
+        fetch(block().copy(courseId = OTHER_COURSE))
+
+        coVerify(exactly = 1) { downloader.download(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a block whose course has no cached structure fails`() {
+        assertEquals(DownloadResult.ERROR, fetch().first)
+        coVerify(exactly = 0) { downloader.download(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a course whose cached structure lists none needs no shared archive`() {
+        listShared(COURSE)
+
+        assertEquals(DownloadResult.SUCCESS to emptyList<String>(), fetch())
+        coVerify(exactly = 0) { downloader.download(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a video needs no shared archive`() {
+        listShared(COURSE, "a87e")
+
+        assertEquals(DownloadResult.SUCCESS, fetch(block().copy(type = FileType.VIDEO)).first)
+        coVerify(exactly = 0) { downloader.download(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a shared archive that cannot be unpacked fails the block`() {
+        listShared(COURSE, "a87e")
+        coEvery { downloader.download(any(), any(), any()) } coAnswers {
+            File(secondArg<String>()).writeText("not a zip")
+            DownloadResult.SUCCESS
+        }
+
+        assertEquals(DownloadResult.ERROR, fetch().first)
+        assertEquals(emptyList<String>(), File(downloads, "shared").list()!!.toList())
+    }
+
+    @Test
+    fun `when a shared archive fails, the block fails and the next one is not downloaded`() {
+        listShared(COURSE, "a87e", "b1c2")
+        coEvery { downloader.download("$URL/a87e", any(), any()) } returns DownloadResult.ERROR
+
+        assertEquals(DownloadResult.ERROR, fetch().first)
+        coVerify(exactly = 0) { downloader.download("$URL/b1c2", any(), any()) }
+    }
+
+    @Test
+    fun `a cancelled shared download cancels the block and leaves no temporary file`() {
+        listShared(COURSE, "a87e")
+        coEvery { downloader.download(any(), any(), any()) } coAnswers {
+            File(secondArg<String>()).writeText("half")
+            DownloadResult.CANCELED
+        }
+
+        assertEquals(DownloadResult.CANCELED, fetch().first)
+        assertEquals(emptyList<String>(), File(downloads, "shared").list()!!.toList())
+    }
+
+    @Test
+    fun `a shared archive id that is not lowercase hexadecimal fails the block and forms no path`() {
+        listShared(COURSE, "../a87e")
+
+        assertEquals(DownloadResult.ERROR, fetch().first)
+        assertFalse(File(downloads, "shared").exists())
+        coVerify(exactly = 0) { downloader.download(any(), any(), any()) }
+    }
+
+    @Test
+    fun `the clean-up keeps what downloaded blocks recorded and what courses in progress list`() {
+        listShared(COURSE, "b1c2") // a release changed the course's id since its block was downloaded
+        listShared(OTHER_COURSE, "c3d4")
+        val downloaded = block().copy(downloadedState = DownloadedState.DOWNLOADED, sharedArchiveIds = listOf("a87e"))
+        val video = block().copy(id = "video", type = FileType.VIDEO, downloadedState = DownloadedState.WAITING)
+        val waiting = block().copy(id = "other", courseId = OTHER_COURSE, downloadedState = DownloadedState.WAITING)
+        val rows = listOf(downloaded, video, waiting).map(DownloadModelEntity::createFrom)
+        coEvery { downloadDao.readAllData() } returns rows
+        listOf("a87e", "b1c2", "c3d4", "e5f6").forEach { folder("shared/$it", "index.js" to "js") }
+
+        runBlocking { helper.deleteUnusedSharedArchives(downloadDao, courseDao, StorageNamespace(null)) }
+
+        assertEquals(listOf("a87e", "c3d4"), File(downloads, "shared").list()!!.sorted())
+    }
+
+    @Test
+    fun `the clean-up leaves alone what is not a shared archive folder`() {
+        coEvery { downloadDao.readAllData() } returns emptyList()
+        folder("shared/a87e.partial", "index.js" to "js")
+        zip("shared/a87e.zip", "index.js" to "js")
+
+        runBlocking { helper.deleteUnusedSharedArchives(downloadDao, courseDao, StorageNamespace(null)) }
+
+        assertEquals(listOf("a87e.partial", "a87e.zip"), File(downloads, "shared").list()!!.sorted())
+    }
+
+    private fun listShared(courseId: String, vararg ids: String) {
+        val archives = ids.map { SharedArchive(it, "$URL/$it", 1) }
+        coEvery { courseDao.getSharedArchives(courseId) } returns CourseSharedArchives(archives)
+    }
+
+    private fun cache(courseId: String, response: CourseStructureModel) {
+        val archives = response.mapToRoomEntity().sharedArchives
+        coEvery { courseDao.getSharedArchives(courseId) } returns CourseSharedArchives(archives)
+    }
+
+    private fun parse(json: String) = Gson().fromJson(json, CourseStructureModel::class.java)
+
+    private fun fetch(model: DownloadModel = block()) =
+        runBlocking { helper.fetchSharedArchives(model, downloader, courseDao, RequestInstance("site")) }
+
     private fun folder(name: String, vararg files: Pair<String, String>) = File(downloads, name).apply {
         files.forEach { (path, text) -> File(this, path).apply { parentFile!!.mkdirs() }.writeText(text) }
     }
@@ -209,14 +407,20 @@ class DownloadHelperTest {
         crc = CRC32().apply { update(bytes) }.value
     }
 
-    private fun block(file: File) = DownloadModel(
+    private fun block(file: File = File(downloads, "block.zip")) = DownloadModel(
         id = "block",
         title = "Block",
-        courseId = "course-v1:Example+Course+Run",
+        courseId = COURSE,
         size = 0,
         path = file.path,
         url = "https://example.com/block.zip",
         type = FileType.X_BLOCK,
         downloadedState = DownloadedState.DOWNLOADING,
     )
+
+    private companion object {
+        const val COURSE = "course-v1:Example+Course+Run"
+        const val OTHER_COURSE = "course-v1:Example+Other+Run"
+        const val URL = "https://example.com/api/offline_content/v1/shared_archives"
+    }
 }
