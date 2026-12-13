@@ -24,8 +24,7 @@ class HeadersInterceptor(
         proceed(
             request.newBuilder().apply {
                 // The token of the site the request belongs to, and only to that site's host.
-                val site = request.tag(RequestInstance::class.java)
-                    ?: RequestInstance(instanceProvider.currentInstance?.key)
+                val site = siteOf(request)
                 val token = preferencesManager.accessToken(site.instanceKey)
                 if (token.isNotEmpty() && request.header(AUTHORIZATION) == null && targets(request, site)) {
                     addHeader(AUTHORIZATION, "${config.getAccessTokenType()} $token")
@@ -38,6 +37,12 @@ class HeadersInterceptor(
             }.build()
         )
     }
+
+    /** Whether [request] goes to the host of the site it belongs to: the one it is tagged with, or the selected one. */
+    fun targetsItsSite(request: Request): Boolean = targets(request, siteOf(request))
+
+    private fun siteOf(request: Request): RequestInstance =
+        request.tag(RequestInstance::class.java) ?: RequestInstance(instanceProvider.currentInstance?.key)
 
     private fun targets(request: Request, site: RequestInstance): Boolean {
         val siteUrl = when (val key = site.instanceKey) {

@@ -1,5 +1,6 @@
 package org.openedx.app.di
 
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import org.koin.core.qualifier.named
@@ -16,6 +17,7 @@ import org.openedx.core.config.Config
 import org.openedx.core.data.api.CookiesApi
 import org.openedx.core.data.api.CourseApi
 import org.openedx.core.instance.InstanceStore
+import org.openedx.core.module.download.FileDownloader
 import org.openedx.discovery.data.api.DiscoveryApi
 import org.openedx.discussion.data.api.DiscussionApi
 import org.openedx.profile.data.api.ProfileApi
@@ -67,6 +69,37 @@ val networkingModule = module {
     single { provideApi<DiscussionApi>(get()) }
     single { provideApi<DiscoveryApi>(get()) }
     single { provideApi<NotificationsApi>(get()) }
+
+    single {
+        val store = get<InstanceStore>()
+        val headers = HeadersInterceptor(get(), get(), get(), get()) { store.instance(it) }
+        FileDownloader(downloadClient(get(), headers, get()))
+    }
+}
+
+/**
+ * The client of the downloads (videos, offline content archives). A download belongs to a site: the one its
+ * request is tagged with ([org.openedx.core.instance.RequestInstance]), or the selected one. That site's token, and
+ * a refresh of it, go only to that site's host, never to another host (a video host, the storage an archive
+ * download redirects to). On a redirect to another host, OkHttp itself drops the Authorization header.
+ */
+internal fun downloadClient(
+    host: InstanceHostInterceptor,
+    headers: HeadersInterceptor,
+    refresh: OauthRefreshTokenAuthenticator,
+): OkHttpClient {
+    fun Interceptor.onItsSiteOnly() = Interceptor { chain ->
+        if (headers.targetsItsSite(chain.request())) intercept(chain) else chain.proceed(chain.request())
+    }
+    return OkHttpClient.Builder()
+        // first: it tags an untagged request with the selected site, which the others then read
+        .addInterceptor(host)
+        .addInterceptor(headers.onItsSiteOnly())
+        .addInterceptor(refresh.onItsSiteOnly())
+        .authenticator { route, response ->
+            if (headers.targetsItsSite(response.request)) refresh.authenticate(route, response) else null
+        }
+        .build()
 }
 
 inline fun <reified T> provideApi(retrofit: Retrofit): T {

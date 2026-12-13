@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import org.koin.java.KoinJavaComponent.inject
 import org.openedx.core.R
 import org.openedx.core.instance.InstanceDatabases
+import org.openedx.core.instance.RequestInstance
 import org.openedx.core.instance.StorageNamespace
 import org.openedx.core.instance.StorageNamespaceProvider
 import org.openedx.core.module.db.DownloadDao
@@ -158,7 +159,11 @@ class DownloadWorker(
             )
             logEvent(DownloadsAnalyticsEvent.DOWNLOAD_STARTED)
             File(downloadTask.path).parentFile?.mkdirs()
-            val downloadResult = fileDownloader.download(downloadTask.url, downloadTask.path)
+            val downloadResult = fileDownloader.download(
+                downloadTask.url,
+                downloadTask.path,
+                RequestInstance(namespace.instanceKey),
+            )
             when (downloadResult) {
                 DownloadResult.SUCCESS -> {
                     logEvent(DownloadsAnalyticsEvent.DOWNLOAD_COMPLETED)

@@ -6,6 +6,7 @@ import okhttp3.OkHttpClient
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.openedx.core.config.Config
+import org.openedx.core.instance.RequestInstance
 import retrofit2.Retrofit
 import java.io.File
 import java.io.FileOutputStream
@@ -32,13 +33,18 @@ abstract class AbstractDownloader : KoinComponent {
     private var input: InputStream? = null
     private var fos: FileOutputStream? = null
 
+    /**
+     * @param site the site the download belongs to, whose credentials it may carry; `null` leaves it to the
+     * client (the selected site).
+     */
     open suspend fun download(
         url: String,
-        path: String
+        path: String,
+        site: RequestInstance? = null,
     ): DownloadResult {
         isCanceled = false
         return try {
-            val responseBody = downloadApi.downloadFile(url).body() ?: return DownloadResult.ERROR
+            val responseBody = downloadApi.downloadFile(url, site).body() ?: return DownloadResult.ERROR
             initializeFile(path)
             responseBody.byteStream().use { inputStream ->
                 FileOutputStream(File(path)).use { outputStream ->

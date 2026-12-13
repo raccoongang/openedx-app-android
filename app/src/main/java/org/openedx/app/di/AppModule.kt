@@ -62,7 +62,6 @@ import org.openedx.core.module.TranscriptManager
 import org.openedx.core.module.db.CalendarDao
 import org.openedx.core.module.db.DownloadDao
 import org.openedx.core.module.download.DownloadHelper
-import org.openedx.core.module.download.FileDownloader
 import org.openedx.core.presentation.CoreAnalytics
 import org.openedx.core.presentation.DownloadsAnalytics
 import org.openedx.core.presentation.dialog.appreview.AppReviewAnalytics
@@ -218,10 +217,6 @@ val appModule = module {
     single<DownloadDao> { InstanceScopedDownloadDao(get()) }
     single<CalendarDao> { InstanceScopedCalendarDao(get()) }
     single<DatesDao> { InstanceScopedDatesDao(get()) }
-
-    single {
-        FileDownloader()
-    }
 
     single {
         DownloadWorkerController(get(), get(), get(), get())
