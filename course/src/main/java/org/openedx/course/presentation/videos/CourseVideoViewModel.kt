@@ -277,11 +277,7 @@ class CourseVideoViewModel(
                 if (config.getCourseUIConfig().isCourseDownloadQueueEnabled) {
                     courseRouter.navigateToDownloadQueue(fragmentManager, downloadableChildren)
                 } else {
-                    downloadableChildren.forEach {
-                        if (!isBlockDownloaded(it)) {
-                            removeBlockDownloadModel(it)
-                        }
-                    }
+                    cancelBlockDownloadModels(downloadableChildren.filterNot(::isBlockDownloaded))
                 }
             } else {
                 downloadDialogManager.showPopup(

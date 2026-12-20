@@ -78,7 +78,7 @@ class DownloadQueueViewModel(
 
     override fun removeDownloadModels(blockId: String, courseId: String) {
         viewModelScope.launch {
-            workerController.removeModel(blockId)
+            workerController.cancelModels(listOf(blockId))
         }
     }
 }

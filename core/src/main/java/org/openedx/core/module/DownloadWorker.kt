@@ -23,9 +23,7 @@ import org.openedx.core.instance.StorageNamespace
 import org.openedx.core.instance.StorageNamespaceProvider
 import org.openedx.core.module.db.DownloadDao
 import org.openedx.core.module.db.DownloadModel
-import org.openedx.core.module.db.DownloadModelEntity
 import org.openedx.core.module.db.DownloadedState
-import org.openedx.core.module.db.FileType
 import org.openedx.core.module.download.AbstractDownloader.DownloadResult
 import org.openedx.core.module.download.CurrentProgress
 import org.openedx.core.module.download.DownloadHelper
@@ -150,39 +148,18 @@ class DownloadWorker(
         val downloadTask = downloadEnqueue.getOrNull(0)
 
         if (downloadTask != null) {
+            // cancelled or removed since the queue was read: the next one
+            if (!downloadHelper.startDownload(downloadTask, downloadDao)) return newDownload()
             currentDownload = downloadTask
-            downloadDao.updateDownloadModel(
-                DownloadModelEntity.createFrom(
-                    downloadTask.copy(
-                        downloadedState = DownloadedState.DOWNLOADING
-                    )
-                )
-            )
             logEvent(DownloadsAnalyticsEvent.DOWNLOAD_STARTED)
             File(downloadTask.path).parentFile?.mkdirs()
             val (downloadResult, sharedArchiveIds) = download(downloadTask)
-            when (downloadResult) {
-                DownloadResult.SUCCESS -> {
-                    logEvent(DownloadsAnalyticsEvent.DOWNLOAD_COMPLETED)
-                    val updatedModel =
-                        downloadHelper.updateDownloadStatus(downloadTask.copy(sharedArchiveIds = sharedArchiveIds))
-                    if (updatedModel == null) {
-                        failTask(downloadTask)
-                        downloadError.add(downloadTask)
-                    } else if (downloadDao.updateDownloadModel(DownloadModelEntity.createFrom(updatedModel)) == 0) {
-                        downloadHelper.deleteFiles(updatedModel) // the learner deleted the row during the unpack
-                    }
-                }
-
-                DownloadResult.CANCELED -> {
-                    logEvent(DownloadsAnalyticsEvent.DOWNLOAD_CANCELLED)
-                    // a cancelled update whose row went back to its previous version keeps it
-                    if (!isBackAtPreviousVersion(downloadTask)) removeTask(downloadTask)
-                }
-
-                DownloadResult.ERROR -> {
+            val task = downloadTask.copy(sharedArchiveIds = sharedArchiveIds)
+            when (downloadHelper.finishDownload(task, downloadResult, downloadDao)) {
+                DownloadHelper.DownloadEnd.COMPLETED -> logEvent(DownloadsAnalyticsEvent.DOWNLOAD_COMPLETED)
+                DownloadHelper.DownloadEnd.CANCELED -> logEvent(DownloadsAnalyticsEvent.DOWNLOAD_CANCELLED)
+                DownloadHelper.DownloadEnd.FAILED -> {
                     logEvent(DownloadsAnalyticsEvent.DOWNLOAD_ERROR)
-                    failTask(downloadTask)
                     downloadError.add(downloadTask)
                 }
             }
@@ -217,29 +194,6 @@ class DownloadWorker(
             sharedResult
         }
         return result to sharedArchiveIds
-    }
-
-    /**
-     * A block whose newer archive failed keeps its previous version, when one is unpacked on the device: its row
-     * points back at it. Any other failed task is removed.
-     */
-    private suspend fun failTask(task: DownloadModel) {
-        val previous = downloadHelper.previousVersion(task)
-        if (previous == null) {
-            removeTask(task)
-        } else {
-            downloadDao.updateDownloadModel(DownloadModelEntity.createFrom(previous))
-        }
-    }
-
-    private suspend fun isBackAtPreviousVersion(task: DownloadModel): Boolean = downloadDao.readAllData()
-        .map { it.mapToDomain() }
-        .any { it.id == task.id && it.path != task.path && it.downloadedState.isDownloaded }
-
-    /** Removes the row of [task]; a block's files go with it, a video's stay as before. */
-    private suspend fun removeTask(task: DownloadModel) {
-        downloadDao.removeDownloadModel(task.id)
-        if (task.type == FileType.X_BLOCK) downloadHelper.deleteFiles(task)
     }
 
     @RequiresApi(Build.VERSION_CODES.O)

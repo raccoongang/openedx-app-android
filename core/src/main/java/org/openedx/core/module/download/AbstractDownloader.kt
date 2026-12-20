@@ -3,6 +3,7 @@ package org.openedx.core.module.download
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.openedx.core.config.Config
@@ -28,9 +29,13 @@ abstract class AbstractDownloader : KoinComponent {
 
     private var currentDownloadingFilePath: String? = null
 
+    @Volatile
     var isCanceled = false
 
+    @Volatile
     private var input: InputStream? = null
+
+    @Volatile
     private var fos: FileOutputStream? = null
 
     /**
@@ -44,19 +49,31 @@ abstract class AbstractDownloader : KoinComponent {
     ): DownloadResult {
         isCanceled = false
         return try {
-            val responseBody = downloadApi.downloadFile(url, site).body() ?: return DownloadResult.ERROR
-            initializeFile(path)
-            responseBody.byteStream().use { inputStream ->
-                FileOutputStream(File(path)).use { outputStream ->
-                    writeToFile(inputStream, outputStream)
+            val responseBody = downloadApi.downloadFile(url, site).body()
+            when {
+                responseBody == null -> DownloadResult.ERROR
+                // cancelled while waiting for the response: nothing is written
+                isCanceled -> DownloadResult.CANCELED.also { responseBody.close() }
+                else -> {
+                    save(responseBody, path)
+                    if (isCanceled) DownloadResult.CANCELED else DownloadResult.SUCCESS
                 }
             }
-            DownloadResult.SUCCESS
         } catch (e: Exception) {
             e.printStackTrace()
             if (isCanceled) DownloadResult.CANCELED else DownloadResult.ERROR
         } finally {
             closeResources()
+        }
+    }
+
+    /** Writes [body] to [path], keeping its streams so that [cancelDownloading] closes them and stops the transfer. */
+    private fun save(body: ResponseBody, path: String) {
+        initializeFile(path)
+        body.byteStream().also { input = it }.use { inputStream ->
+            FileOutputStream(File(path)).also { fos = it }.use { outputStream ->
+                writeToFile(inputStream, outputStream)
+            }
         }
     }
 
@@ -79,6 +96,8 @@ abstract class AbstractDownloader : KoinComponent {
     private fun closeResources() {
         fos?.close()
         input?.close()
+        fos = null
+        input = null
         currentDownloadingFilePath = null
     }
 

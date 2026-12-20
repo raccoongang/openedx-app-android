@@ -5,6 +5,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.model.ZipParameters
@@ -443,6 +444,149 @@ class DownloadHelperTest {
         assertNull(unpacked)
         val restored = helper.previousVersion(next)!!
         assertEquals("v1", File(restored.path, "index.html").readText())
+    }
+
+    @Test
+    fun `a download that ends after its update was cancelled leaves the version the block went back to`() {
+        folder("block.zip-unzipped", "index.html" to "v1")
+        val rows = rows(block())
+
+        val cancelled = runBlocking { helper.cancelUpdates(listOf("block"), downloadDao) }
+        val late = zip("block.zip", "index.html" to "v2") // the response that was already on its way
+        val end = runBlocking { helper.finishDownload(block(late), DownloadResult.SUCCESS, downloadDao) }
+
+        assertTrue(cancelled.wasDownloading)
+        assertEquals(emptyList<String>(), cancelled.notRestored)
+        assertEquals(DownloadHelper.DownloadEnd.CANCELED, end)
+        assertEquals("v1", File(downloads, "block.zip-unzipped/index.html").readText())
+        assertEquals(DownloadedState.DOWNLOADED, rows.getValue("block").downloadedState)
+        assertEquals(File(downloads, "block.zip-unzipped").path, rows.getValue("block").path)
+        assertEquals(listOf("block.zip-unzipped"), downloads.list()!!.toList())
+    }
+
+    @Test
+    fun `a download that ends after it was removed puts nothing in place`() {
+        val rows = rows(block())
+
+        runBlocking { helper.removeDownloads(listOf("block"), downloadDao) }
+        val late = zip("block.zip", "index.html" to "v2")
+        val end = runBlocking { helper.finishDownload(block(late), DownloadResult.SUCCESS, downloadDao) }
+
+        assertEquals(DownloadHelper.DownloadEnd.CANCELED, end)
+        assertTrue(rows.isEmpty())
+        assertEquals(emptyList<String>(), downloads.list()!!.toList())
+    }
+
+    @Test
+    fun `a download still in progress when it ends becomes the block's new version`() {
+        folder("block.zip-unzipped", "index.html" to "v1")
+        val rows = rows(block())
+        val archive = zip("block.zip", "index.html" to "v2")
+
+        val end = runBlocking { helper.finishDownload(block(archive), DownloadResult.SUCCESS, downloadDao) }
+
+        assertEquals(DownloadHelper.DownloadEnd.COMPLETED, end)
+        assertEquals("v2", File(downloads, "block.zip-unzipped/index.html").readText())
+        assertEquals(DownloadedState.DOWNLOADED, rows.getValue("block").downloadedState)
+    }
+
+    @Test
+    fun `an update that fails, is corrupt or is cancelled without its row taken back keeps the previous version`() {
+        for (result in listOf(DownloadResult.ERROR, DownloadResult.SUCCESS, DownloadResult.CANCELED)) {
+            folder("block.zip-unzipped", "index.html" to "v1")
+            val rows = rows(block())
+            val archive = zip("block.zip", "index.html" to "v2", "page.js" to "broken")
+            val bytes = String(archive.readBytes(), Charsets.ISO_8859_1).replace("broken", "BROKEN")
+            archive.writeBytes(bytes.toByteArray(Charsets.ISO_8859_1))
+
+            val end = runBlocking { helper.finishDownload(block(archive), result, downloadDao) }
+
+            val expected = if (result == DownloadResult.CANCELED) {
+                DownloadHelper.DownloadEnd.CANCELED
+            } else {
+                DownloadHelper.DownloadEnd.FAILED
+            }
+            assertEquals(expected, end)
+            assertEquals("v1", File(downloads, "block.zip-unzipped/index.html").readText())
+            assertEquals(File(downloads, "block.zip-unzipped").path, rows.getValue("block").path)
+            assertEquals(DownloadedState.DOWNLOADED, rows.getValue("block").downloadedState)
+        }
+    }
+
+    @Test
+    fun `a failed download with no previous version is removed with its files`() {
+        val rows = rows(block())
+        val archive = zip("block.zip", "index.html" to "v2")
+
+        val end = runBlocking { helper.finishDownload(block(archive), DownloadResult.ERROR, downloadDao) }
+
+        assertEquals(DownloadHelper.DownloadEnd.FAILED, end)
+        assertTrue(rows.isEmpty())
+        assertEquals(emptyList<String>(), downloads.list()!!.toList())
+    }
+
+    @Test
+    fun `a queued update cancelled before the worker reaches it is not started`() {
+        folder("block.zip-unzipped", "index.html" to "v1")
+        val queued = block().copy(downloadedState = DownloadedState.WAITING)
+        val rows = rows(queued)
+
+        val cancelled = runBlocking { helper.cancelUpdates(listOf("block"), downloadDao) }
+        val started = runBlocking { helper.startDownload(queued, downloadDao) }
+
+        assertFalse(cancelled.wasDownloading)
+        assertFalse(started)
+        assertEquals(DownloadedState.DOWNLOADED, rows.getValue("block").downloadedState)
+        assertEquals("v1", File(downloads, "block.zip-unzipped/index.html").readText())
+    }
+
+    @Test
+    fun `a queued download the worker reaches is started`() {
+        val queued = block().copy(downloadedState = DownloadedState.WAITING)
+        val rows = rows(queued)
+
+        assertTrue(runBlocking { helper.startDownload(queued, downloadDao) })
+        assertEquals(DownloadedState.DOWNLOADING, rows.getValue("block").downloadedState)
+    }
+
+    @Test
+    fun `cancelling a first download leaves it to be removed, and a downloaded block alone`() {
+        val first = block(File(downloads, "first.zip")).copy(id = "first")
+        val done = block(File(downloads, "done.zip-unzipped"))
+            .copy(id = "done", downloadedState = DownloadedState.DOWNLOADED)
+        rows(first, done)
+
+        val cancelled = runBlocking { helper.cancelUpdates(listOf("first", "done"), downloadDao) }
+
+        assertEquals(listOf("first"), cancelled.notRestored)
+        assertFalse(cancelled.wasDownloading)
+    }
+
+    /** Backs [downloadDao] with a table of [models], returned to check what the helper left in it. */
+    private fun rows(vararg models: DownloadModel): MutableMap<String, DownloadModel> {
+        val table = models.associateBy { it.id }.toMutableMap()
+        every { downloadDao.readAllDataByIds(any()) } answers {
+            val ids = firstArg<List<String>>()
+            flowOf(table.values.filter { it.id in ids }.map { DownloadModelEntity.createFrom(it) })
+        }
+        coEvery { downloadDao.updateDownloadModel(any()) } answers {
+            val model = firstArg<DownloadModelEntity>().mapToDomain()
+            if (model.id in table) {
+                table[model.id] = model
+                1
+            } else {
+                0
+            }
+        }
+        coEvery { downloadDao.insertDownloadModel(any()) } answers {
+            firstArg<List<DownloadModelEntity>>().forEach { table[it.id] = it.mapToDomain() }
+        }
+        coEvery { downloadDao.removeDownloadModel(any()) } answers { table.remove(firstArg<String>()) }
+        coEvery { downloadDao.removeAllDownloadModels(any()) } answers {
+            firstArg<List<String>>().forEach { table.remove(it) }
+        }
+        coEvery { downloadDao.removeOfflineXBlockProgress(any()) } returns Unit
+        return table
     }
 
     private fun listShared(courseId: String, vararg ids: String) {

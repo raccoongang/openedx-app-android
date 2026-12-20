@@ -4,11 +4,9 @@ import android.content.Context
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.openedx.core.instance.StorageNamespaceProvider
 import org.openedx.core.module.db.DownloadDao
 import org.openedx.core.module.db.DownloadModel
@@ -69,43 +67,20 @@ class DownloadWorkerController(
      * version it had, still unpacked on the device; anything else is removed as [removeModels] removes it.
      */
     suspend fun cancelModels(ids: List<String>) {
-        val unfinished = getDownloadModelsById(ids).filter { it.downloadedState.isWaitingOrDownloading }
-        val restored = withContext(Dispatchers.IO) { unfinished.mapNotNull { downloadHelper.previousVersion(it) } }
-        if (restored.isNotEmpty()) {
-            val restoredIds = restored.map { it.id }.toSet()
-            downloadDao.insertDownloadModel(restored.map { DownloadModelEntity.createFrom(it) })
-            // the worker sees its download cancelled and the row back at the previous version, which it leaves
-            if (unfinished.any { it.id in restoredIds && it.downloadedState == DownloadedState.DOWNLOADING }) {
-                fileDownloader.cancelDownloading()
-            }
-        }
-        removeModels(unfinished.map { it.id } - restored.map { it.id }.toSet())
+        val cancelled = downloadHelper.cancelUpdates(ids, downloadDao)
+        // the worker's download ends; finding the row back at the previous version, it leaves it
+        if (cancelled.wasDownloading) fileDownloader.cancelDownloading()
+        removeModels(cancelled.notRestored)
     }
 
     suspend fun removeModels(ids: List<String>) {
+        if (ids.isEmpty()) return
         // the site these downloads belong to, whichever is selected by the time their files are gone
         val namespace = namespaces.current
-        val downloadModels = getDownloadModelsById(ids)
-        val removeIds = mutableListOf<String>()
-        var hasDownloading = false
-
-        downloadModels.forEach { downloadModel ->
-            removeIds.add(downloadModel.id)
-            if (downloadModel.downloadedState == DownloadedState.DOWNLOADING) {
-                hasDownloading = true
-            }
-            withContext(Dispatchers.IO) {
-                try {
-                    downloadHelper.deleteFiles(downloadModel)
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-            }
-        }
+        val removed = downloadHelper.removeDownloads(ids, downloadDao)
+        val hasDownloading = removed.any { it.downloadedState == DownloadedState.DOWNLOADING }
 
         if (hasDownloading) fileDownloader.cancelDownloading()
-        downloadDao.removeAllDownloadModels(removeIds)
-        downloadDao.removeOfflineXBlockProgress(removeIds)
         SharedArchiveCleanupWorker.enqueue(workManager, namespace)
 
         updateList()
@@ -119,7 +94,7 @@ class DownloadWorkerController(
 
     /**
      * Cancels every download the selected site hasn't finished: the active one and the queue.
-     * Finished files stay.
+     * Finished files stay, and so does the version a block being updated had.
      */
     suspend fun cancelUnfinishedDownloads() {
         val unfinished = downloadDao.readAllData()
@@ -128,7 +103,7 @@ class DownloadWorkerController(
                 it.downloadedState == DownloadedState.WAITING || it.downloadedState == DownloadedState.DOWNLOADING
             }
             .map { it.id }
-        if (unfinished.isNotEmpty()) removeModels(unfinished)
+        if (unfinished.isNotEmpty()) cancelModels(unfinished)
     }
 
     suspend fun removeModels() {
@@ -147,9 +122,5 @@ class DownloadWorkerController(
             e.printStackTrace()
             false
         }
-    }
-
-    private suspend fun getDownloadModelsById(ids: List<String>): List<DownloadModel> {
-        return downloadDao.readAllDataByIds(ids).first().map { it.mapToDomain() }
     }
 }
