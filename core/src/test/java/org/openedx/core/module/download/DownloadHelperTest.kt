@@ -413,6 +413,36 @@ class DownloadHelperTest {
         assertEquals(listOf("a87e", "b1c2"), File(downloads, "shared").list()!!.sorted())
     }
 
+    @Test
+    fun `an update whose archive URL changed carries the previous version to where the new one unpacks`() {
+        folder("old.zip-unzipped", "index.html" to """<script src="../shared/a87e/app.js"></script>""")
+        val previous = block(File(downloads, "old.zip-unzipped")).copy(downloadedState = DownloadedState.DOWNLOADED)
+        val next = block(File(downloads, "new.zip")).copy(downloadedState = DownloadedState.WAITING)
+
+        helper.carryOverPreviousVersion(previous, next)
+
+        assertFalse(File(downloads, "old.zip-unzipped").exists())
+        assertEquals(File(downloads, "new.zip-unzipped").path, next.openableVersion()?.path)
+        assertEquals(listOf("a87e"), helper.previousVersion(next)?.sharedArchiveIds)
+    }
+
+    @Test
+    fun `a corrupt newer archive leaves the carried previous version to go back to`() {
+        folder("old.zip-unzipped", "index.html" to "v1")
+        val previous = block(File(downloads, "old.zip-unzipped")).copy(downloadedState = DownloadedState.DOWNLOADED)
+        val archive = zip("new.zip", "index.html" to "v2", "page.js" to "broken")
+        val bytes = String(archive.readBytes(), Charsets.ISO_8859_1).replace("broken", "BROKEN")
+        archive.writeBytes(bytes.toByteArray(Charsets.ISO_8859_1))
+        val next = block(archive).copy(downloadedState = DownloadedState.DOWNLOADING)
+
+        helper.carryOverPreviousVersion(previous, next)
+        val unpacked = runBlocking { helper.updateDownloadStatus(next) }
+
+        assertNull(unpacked)
+        val restored = helper.previousVersion(next)!!
+        assertEquals("v1", File(restored.path, "index.html").readText())
+    }
+
     private fun listShared(courseId: String, vararg ids: String) {
         val archives = ids.map { SharedArchive(it, "$URL/$it", 1) }
         coEvery { courseDao.getSharedArchives(courseId) } returns CourseSharedArchives(archives)

@@ -2,6 +2,7 @@ package org.openedx.course.presentation.outline
 
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.openedx.core.BlockType
 import org.openedx.core.config.Config
 import org.openedx.core.data.storage.CorePreferences
@@ -59,7 +61,7 @@ class CourseContentAllViewModel(
     coreAnalytics: CoreAnalytics,
     downloadDao: DownloadDao,
     workerController: DownloadWorkerController,
-    downloadHelper: DownloadHelper,
+    private val downloadHelper: DownloadHelper,
 ) : BaseDownloadViewModel(
     downloadDao,
     preferencesManager,
@@ -463,14 +465,18 @@ class CourseContentAllViewModel(
                         }
                         .map { it.id }
 
+                    val folder = fileUtil.getExternalAppDir().path
                     outdatedBlockIds.forEach { blockId ->
+                        val previous = savedDownloadModelsMap.getValue(blockId)
+                        val block = xBlocks.first { it.id == blockId }
+                        withContext(Dispatchers.IO) {
+                            downloadHelper.generateDownloadModelFromBlock(folder, block, courseId)?.let { next ->
+                                downloadHelper.carryOverPreviousVersion(previous, next)
+                            }
+                        }
                         interactor.removeDownloadModel(blockId)
                     }
-                    saveDownloadModels(
-                        fileUtil.getExternalAppDir().path,
-                        courseId,
-                        outdatedBlockIds
-                    )
+                    saveDownloadModels(folder, courseId, outdatedBlockIds)
                 }
                 isOfflineBlocksUpToDate = true
             }
