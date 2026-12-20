@@ -174,7 +174,7 @@ class DownloadWorker(
                     val updatedModel =
                         downloadHelper.updateDownloadStatus(downloadTask.copy(sharedArchiveIds = sharedArchiveIds))
                     if (updatedModel == null) {
-                        removeTask(downloadTask)
+                        failTask(downloadTask)
                         downloadError.add(downloadTask)
                     } else if (downloadDao.updateDownloadModel(DownloadModelEntity.createFrom(updatedModel)) == 0) {
                         downloadHelper.deleteFiles(updatedModel) // the learner deleted the row during the unpack
@@ -188,7 +188,7 @@ class DownloadWorker(
 
                 DownloadResult.ERROR -> {
                     logEvent(DownloadsAnalyticsEvent.DOWNLOAD_ERROR)
-                    removeTask(downloadTask)
+                    failTask(downloadTask)
                     downloadError.add(downloadTask)
                 }
             }
@@ -206,6 +206,19 @@ class DownloadWorker(
                 namespace = namespaces.current
                 newDownload()
             }
+        }
+    }
+
+    /**
+     * A block whose newer archive failed keeps its previous version, when one is unpacked on the device: its row
+     * points back at it. Any other failed task is removed.
+     */
+    private suspend fun failTask(task: DownloadModel) {
+        val previous = downloadHelper.previousVersion(task)
+        if (previous == null) {
+            removeTask(task)
+        } else {
+            downloadDao.updateDownloadModel(DownloadModelEntity.createFrom(previous))
         }
     }
 

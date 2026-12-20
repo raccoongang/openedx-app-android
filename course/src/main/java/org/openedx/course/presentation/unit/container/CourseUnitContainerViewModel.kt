@@ -16,7 +16,7 @@ import org.openedx.core.domain.helper.VideoPreviewHelper
 import org.openedx.core.domain.model.Block
 import org.openedx.core.extension.safeDivBy
 import org.openedx.core.module.db.DownloadModel
-import org.openedx.core.module.db.DownloadedState
+import org.openedx.core.module.download.openableVersion
 import org.openedx.core.system.connection.NetworkConnection
 import org.openedx.core.system.notifier.CourseNotifier
 import org.openedx.core.system.notifier.CourseSectionChanged
@@ -242,9 +242,11 @@ class CourseUnitContainerViewModel(
         }
     }
 
+    /** The download of block [id] to open offline: a block being updated opens the version it had before. */
     fun getDownloadModelById(id: String): DownloadModel? = runBlocking(Dispatchers.IO) {
         return@runBlocking interactor.getDownloadModels().first()
-            .find { it.id == id && it.downloadedState == DownloadedState.DOWNLOADED }
+            .find { it.id == id }
+            ?.openableVersion()
     }
 
     fun getCurrentBlock(): Block {

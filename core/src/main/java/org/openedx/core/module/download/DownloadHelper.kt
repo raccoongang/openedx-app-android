@@ -1,5 +1,7 @@
 package org.openedx.core.module.download
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.openedx.core.data.storage.CorePreferences
 import org.openedx.core.data.storage.CourseDao
 import org.openedx.core.domain.model.Block
@@ -105,7 +107,7 @@ class DownloadHelper(
 
             FileType.X_BLOCK -> {
                 val unzippedFolderPath =
-                    unzipFile(File(downloadModel.path), File(downloadModel.path + UNPACKED)) ?: return null
+                    unzipFile(File(downloadModel.path), unpackedFolder(downloadModel.path)) ?: return null
                 downloadModel.copy(
                     downloadedState = DownloadedState.DOWNLOADED,
                     size = calculateDirectorySize(File(unzippedFolderPath)),
@@ -113,6 +115,26 @@ class DownloadHelper(
                 )
             }
         }
+    }
+
+    /**
+     * The row that points a block whose newer archive failed back at its previous version, still unpacked on the
+     * device, with the shared archives that version's page loads. Its last_modified is left out, so that the next
+     * refresh of the course finds the block outdated and queues the update again. Null when there is no previous
+     * version.
+     */
+    fun previousVersion(downloadModel: DownloadModel): DownloadModel? {
+        if (downloadModel.type != FileType.X_BLOCK) return null
+        val folder = unpackedFolder(downloadModel.path)
+        val page = File(folder, INDEX_PAGE).takeIf { it.isFile } ?: return null
+        val sharedIds = SHARED_REFERENCE.findAll(page.readText()).map { it.groupValues[1] }.distinct().toList()
+        return downloadModel.copy(
+            downloadedState = DownloadedState.DOWNLOADED,
+            path = folder.path,
+            size = calculateDirectorySize(folder),
+            lastModified = null,
+            sharedArchiveIds = sharedIds,
+        )
     }
 
     /**
@@ -124,8 +146,8 @@ class DownloadHelper(
         val folder = fileUtil.getExternalAppDir().canonicalPath + File.separator
         val paths = when (downloadModel.type) {
             FileType.VIDEO -> listOf(downloadModel.path)
-            FileType.X_BLOCK -> downloadModel.path.removeSuffix(UNPACKED).let {
-                listOf(it, it + UNPACKED, it + UNPACKED + PARTIAL_SUFFIX, it + UNPACKED + PREVIOUS_SUFFIX)
+            FileType.X_BLOCK -> unpackedFolder(downloadModel.path).path.let {
+                listOf(it.removeSuffix(UNPACKED_SUFFIX), it, it + PARTIAL_SUFFIX, it + PREVIOUS_SUFFIX)
             }
         }
         paths.map(::File).filter { it.canonicalPath.startsWith(folder) }.forEach { it.deleteRecursively() }
@@ -142,13 +164,13 @@ class DownloadHelper(
         downloader: AbstractDownloader,
         courseDao: CourseDao,
         site: RequestInstance,
-    ): Pair<DownloadResult, List<String>> {
+    ): Pair<DownloadResult, List<String>> = sharedArchivesLock.withLock {
         val archives = if (downloadModel.type == FileType.X_BLOCK) {
             courseDao.getSharedArchives(downloadModel.courseId)?.sharedArchives
         } else {
             emptyList()
         }
-        val blockFolder = File(downloadModel.path).parentFile ?: return DownloadResult.ERROR to emptyList()
+        val blockFolder = File(downloadModel.path).parentFile ?: return@withLock DownloadResult.ERROR to emptyList()
         val sharedFolder = sharedFolder(blockFolder)
         var result = if (archives == null) DownloadResult.ERROR else DownloadResult.SUCCESS
         for (archive in archives.orEmpty()) {
@@ -161,7 +183,7 @@ class DownloadHelper(
             }
             if (result != DownloadResult.SUCCESS) break
         }
-        return result to archives.orEmpty().mapNotNull { it.id }
+        result to archives.orEmpty().mapNotNull { it.id }
     }
 
     /** Downloads a shared archive to a temporary file in [sharedFolder] and unpacks it into `<sharedFolder>/<id>/`. */
@@ -183,20 +205,31 @@ class DownloadHelper(
     /**
      * Deletes the `shared/<id>/` folders of [namespace]'s site that no block row in [downloadDao] records and that
      * no course with a block in progress lists in [courseDao]; anything else in `shared/` (an archive being fetched
-     * or unpacked) is left alone. Run by the download worker once it has gone through that site's queue, so that no
-     * download of the site is fetching or unpacking a shared archive meanwhile.
+     * or unpacked) is left alone. Run once the worker has gone through a site's queue and after the learner removes
+     * downloads. It never runs while a shared archive is being fetched: a block that has fetched one stays in progress,
+     * which keeps its course's archives, until its row records the ids it was downloaded with.
      */
-    suspend fun deleteUnusedSharedArchives(downloadDao: DownloadDao, courseDao: CourseDao, namespace: StorageNamespace) {
+    suspend fun deleteUnusedSharedArchives(
+        downloadDao: DownloadDao,
+        courseDao: CourseDao,
+        namespace: StorageNamespace,
+    ) = sharedArchivesLock.withLock {
         val blocks = downloadDao.readAllData().map { it.mapToDomain() }.filter { it.type == FileType.X_BLOCK }
         val inProgress = blocks.filter { it.downloadedState != DownloadedState.DOWNLOADED }.map { it.courseId }.toSet()
         val listed = inProgress.flatMap { courseDao.getSharedArchives(it)?.sharedArchives.orEmpty() }
-        val kept = blocks.flatMap { it.sharedArchiveIds } + listed.mapNotNull { it.id }
+        // a block being updated still opens its previous version, whose page may load an older shared archive
+        val previous = blocks.filter { it.downloadedState != DownloadedState.DOWNLOADED }
+            .flatMap { previousVersion(it)?.sharedArchiveIds.orEmpty() }
+        val kept = blocks.flatMap { it.sharedArchiveIds } + listed.mapNotNull { it.id } + previous
         sharedFolder(File(instanceFolder(fileUtil.getExternalAppDir().path, namespace))).listFiles()
             ?.filter { it.isDirectory && SHARED_ARCHIVE_ID.matches(it.name) && it.name !in kept }
             ?.forEach { it.deleteRecursively() }
     }
 
     private fun sharedFolder(siteFolder: File) = File(siteFolder, SHARED_FOLDER)
+
+    /** One fetch or clean-up of shared archives at a time, whichever download or screen starts it. */
+    private val sharedArchivesLock = Mutex()
 
     private fun calculateDirectorySize(directory: File): Long {
         if (!directory.exists()) return 0
@@ -216,10 +249,10 @@ class DownloadHelper(
         /** Beside a site's block archives: the shared archives their pages load from `../shared/<id>/`. */
         const val SHARED_FOLDER = "shared"
 
-        /** A block's archive `<sha1>.zip` unpacks to `<sha1>.zip-unzipped`. */
-        const val UNPACKED = "-unzipped"
-
         /** A shared archive's id, its content hash, is a path segment only when it is lowercase hexadecimal. */
         val SHARED_ARCHIVE_ID = Regex("[0-9a-f]+")
+
+        /** How a block's page loads a shared archive's file: `../shared/<id>/...`. */
+        val SHARED_REFERENCE = Regex("""\.\./$SHARED_FOLDER/([0-9a-f]+)/""")
     }
 }

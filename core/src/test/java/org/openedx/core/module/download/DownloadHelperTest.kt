@@ -369,6 +369,50 @@ class DownloadHelperTest {
         assertEquals(listOf("a87e.partial", "a87e.zip"), File(downloads, "shared").list()!!.sorted())
     }
 
+    @Test
+    fun `a failed update points the block back at its previous version, with the shared archives its page loads`() {
+        val page = """<script src="../shared/a87e/js/app.js"></script><script src="../shared/a87e/x.js"></script>"""
+        folder("block.zip-unzipped", "index.html" to page)
+        val queued = block().copy(downloadedState = DownloadedState.WAITING, lastModified = "2026-12-20")
+
+        val previous = helper.previousVersion(queued)!!
+
+        assertEquals(DownloadedState.DOWNLOADED, previous.downloadedState)
+        assertEquals(File(downloads, "block.zip-unzipped").path, previous.path)
+        assertNull(previous.lastModified) // so that the next refresh queues the update again
+        assertEquals(listOf("a87e"), previous.sharedArchiveIds)
+    }
+
+    @Test
+    fun `a block with no previous version on the device has none to go back to`() {
+        assertNull(helper.previousVersion(block().copy(downloadedState = DownloadedState.WAITING)))
+        assertNull(helper.previousVersion(block().copy(type = FileType.VIDEO)))
+    }
+
+    @Test
+    fun `while a block's update is queued, its previous version is the one to open`() {
+        folder("block.zip-unzipped", "index.html" to "v1")
+        val queued = block().copy(downloadedState = DownloadedState.WAITING)
+
+        assertEquals(File(downloads, "block.zip-unzipped").path, queued.openableVersion()?.path)
+        assertNull(block(File(downloads, "other.zip")).copy(downloadedState = DownloadedState.WAITING).openableVersion())
+        val downloaded = block(File(downloads, "block.zip-unzipped")).copy(downloadedState = DownloadedState.DOWNLOADED)
+        assertEquals(downloaded, downloaded.openableVersion())
+    }
+
+    @Test
+    fun `the clean-up keeps the shared archive a block being updated still opens`() {
+        folder("block.zip-unzipped", "index.html" to """<script src="../shared/b1c2/app.js"></script>""")
+        val updating = block().copy(downloadedState = DownloadedState.DOWNLOADING)
+        coEvery { downloadDao.readAllData() } returns listOf(DownloadModelEntity.createFrom(updating))
+        listShared(COURSE, "a87e")
+        listOf("a87e", "b1c2", "c3d4").forEach { folder("shared/$it", "index.js" to "js") }
+
+        runBlocking { helper.deleteUnusedSharedArchives(downloadDao, courseDao, StorageNamespace(null)) }
+
+        assertEquals(listOf("a87e", "b1c2"), File(downloads, "shared").list()!!.sorted())
+    }
+
     private fun listShared(courseId: String, vararg ids: String) {
         val archives = ids.map { SharedArchive(it, "$URL/$it", 1) }
         coEvery { courseDao.getSharedArchives(courseId) } returns CourseSharedArchives(archives)

@@ -9,6 +9,7 @@ import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.openedx.core.instance.InstanceDatabases
 import org.openedx.core.instance.StorageNamespaceProvider
 import org.openedx.core.module.db.DownloadDao
 import org.openedx.core.module.db.DownloadModel
@@ -23,6 +24,7 @@ class DownloadWorkerController(
     private val fileDownloader: FileDownloader,
     private val namespaces: StorageNamespaceProvider,
     private val downloadHelper: DownloadHelper,
+    private val databases: InstanceDatabases,
 ) {
 
     private val workManager = WorkManager.getInstance(context)
@@ -65,6 +67,8 @@ class DownloadWorkerController(
     }
 
     suspend fun removeModels(ids: List<String>) {
+        // the site these downloads belong to, whichever is selected by the time their files are gone
+        val namespace = namespaces.current
         val downloadModels = getDownloadModelsById(ids)
         val removeIds = mutableListOf<String>()
         var hasDownloading = false
@@ -86,6 +90,13 @@ class DownloadWorkerController(
         if (hasDownloading) fileDownloader.cancelDownloading()
         downloadDao.removeAllDownloadModels(removeIds)
         downloadDao.removeOfflineXBlockProgress(removeIds)
+        withContext(Dispatchers.IO) {
+            downloadHelper.deleteUnusedSharedArchives(
+                databases.downloadDao(namespace),
+                databases.courseDao(namespace),
+                namespace,
+            )
+        }
 
         updateList()
 
