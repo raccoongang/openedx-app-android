@@ -17,13 +17,13 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import org.openedx.core.instance.RequestInstance
-import org.openedx.core.instance.StorageNamespace
-import org.openedx.core.instance.StorageNamespaceProvider
 import org.openedx.core.data.model.CourseStructureModel
 import org.openedx.core.data.model.SharedArchive
 import org.openedx.core.data.model.room.CourseSharedArchives
 import org.openedx.core.data.storage.CourseDao
+import org.openedx.core.instance.RequestInstance
+import org.openedx.core.instance.StorageNamespace
+import org.openedx.core.instance.StorageNamespaceProvider
 import org.openedx.core.module.db.DownloadDao
 import org.openedx.core.module.db.DownloadModel
 import org.openedx.core.module.db.DownloadModelEntity
@@ -395,8 +395,10 @@ class DownloadHelperTest {
         val queued = block().copy(downloadedState = DownloadedState.WAITING)
 
         assertEquals(File(downloads, "block.zip-unzipped").path, queued.openableVersion()?.path)
-        assertNull(block(File(downloads, "other.zip")).copy(downloadedState = DownloadedState.WAITING).openableVersion())
-        val downloaded = block(File(downloads, "block.zip-unzipped")).copy(downloadedState = DownloadedState.DOWNLOADED)
+        val notUnpacked = block(File(downloads, "other.zip")).copy(downloadedState = DownloadedState.WAITING)
+        assertNull(notUnpacked.openableVersion())
+        val downloaded =
+            block(File(downloads, "block.zip-unzipped")).copy(downloadedState = DownloadedState.DOWNLOADED)
         assertEquals(downloaded, downloaded.openableVersion())
     }
 

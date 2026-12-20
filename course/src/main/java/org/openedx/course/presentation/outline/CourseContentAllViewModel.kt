@@ -3,6 +3,7 @@ package org.openedx.course.presentation.outline
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -60,7 +61,7 @@ class CourseContentAllViewModel(
     val courseRouter: CourseRouter,
     coreAnalytics: CoreAnalytics,
     downloadDao: DownloadDao,
-    workerController: DownloadWorkerController,
+    private val workerController: DownloadWorkerController,
     private val downloadHelper: DownloadHelper,
 ) : BaseDownloadViewModel(
     downloadDao,
@@ -466,17 +467,19 @@ class CourseContentAllViewModel(
                         .map { it.id }
 
                     val folder = fileUtil.getExternalAppDir().path
-                    outdatedBlockIds.forEach { blockId ->
-                        val previous = savedDownloadModelsMap.getValue(blockId)
-                        val block = xBlocks.first { it.id == blockId }
-                        withContext(Dispatchers.IO) {
+                    // Each block's downloaded row is replaced by its update's row in one write, right after its
+                    // previous version moved to where the update unpacks: leaving the screen in between must not
+                    // leave a block whose row points at neither.
+                    withContext(Dispatchers.IO + NonCancellable) {
+                        outdatedBlockIds.forEach { blockId ->
+                            val previous = savedDownloadModelsMap.getValue(blockId)
+                            val block = xBlocks.first { it.id == blockId }
                             downloadHelper.generateDownloadModelFromBlock(folder, block, courseId)?.let { next ->
                                 downloadHelper.carryOverPreviousVersion(previous, next)
+                                workerController.saveModels(listOf(next))
                             }
                         }
-                        interactor.removeDownloadModel(blockId)
                     }
-                    saveDownloadModels(folder, courseId, outdatedBlockIds)
                 }
                 isOfflineBlocksUpToDate = true
             }

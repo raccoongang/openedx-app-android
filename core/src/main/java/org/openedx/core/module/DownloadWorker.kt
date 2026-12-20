@@ -160,14 +160,7 @@ class DownloadWorker(
             )
             logEvent(DownloadsAnalyticsEvent.DOWNLOAD_STARTED)
             File(downloadTask.path).parentFile?.mkdirs()
-            val site = RequestInstance(namespace.instanceKey)
-            val (sharedResult, sharedArchiveIds) =
-                downloadHelper.fetchSharedArchives(downloadTask, fileDownloader, databases.courseDao(namespace), site)
-            val downloadResult = if (sharedResult == DownloadResult.SUCCESS) {
-                fileDownloader.download(downloadTask.url, downloadTask.path, site)
-            } else {
-                sharedResult
-            }
+            val (downloadResult, sharedArchiveIds) = download(downloadTask)
             when (downloadResult) {
                 DownloadResult.SUCCESS -> {
                     logEvent(DownloadsAnalyticsEvent.DOWNLOAD_COMPLETED)
@@ -207,6 +200,22 @@ class DownloadWorker(
                 newDownload()
             }
         }
+    }
+
+    /**
+     * Downloads [task] with the credentials of the site that queued it, after the shared archives its page loads.
+     * Returns the result and the ids of those shared archives.
+     */
+    private suspend fun download(task: DownloadModel): Pair<DownloadResult, List<String>> {
+        val site = RequestInstance(namespace.instanceKey)
+        val (sharedResult, sharedArchiveIds) =
+            downloadHelper.fetchSharedArchives(task, fileDownloader, databases.courseDao(namespace), site)
+        val result = if (sharedResult == DownloadResult.SUCCESS) {
+            fileDownloader.download(task.url, task.path, site)
+        } else {
+            sharedResult
+        }
+        return result to sharedArchiveIds
     }
 
     /**

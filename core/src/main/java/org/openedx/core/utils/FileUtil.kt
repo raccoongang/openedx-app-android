@@ -38,13 +38,11 @@ fun unzipFile(archive: File, target: File): String? {
 
 /** Moves [partial] to [target], [target]'s previous version aside to [previous] and back if the move fails. */
 private fun replace(target: File, partial: File, previous: File): String? {
-    if (target.exists() && !target.renameTo(previous)) return null
-    if (!partial.renameTo(target)) {
-        if (previous.exists()) previous.renameTo(target)
-        return null
-    }
-    previous.deleteRecursively()
-    return target.absolutePath
+    val movedAside = !target.exists() || target.renameTo(previous)
+    val replaced = movedAside && partial.renameTo(target)
+    if (movedAside && !replaced && previous.exists()) previous.renameTo(target)
+    if (replaced) previous.deleteRecursively()
+    return target.absolutePath.takeIf { replaced }
 }
 
 enum class Directories {

@@ -139,9 +139,9 @@ class DownloadHelper(
      * version.
      */
     fun previousVersion(downloadModel: DownloadModel): DownloadModel? {
-        if (downloadModel.type != FileType.X_BLOCK) return null
         val folder = unpackedFolder(downloadModel.path)
-        val page = File(folder, INDEX_PAGE).takeIf { it.isFile } ?: return null
+        val page = File(folder, INDEX_PAGE).takeIf { downloadModel.type == FileType.X_BLOCK && it.isFile }
+            ?: return null
         val sharedIds = SHARED_REFERENCE.findAll(page.readText()).map { it.groupValues[1] }.distinct().toList()
         return downloadModel.copy(
             downloadedState = DownloadedState.DOWNLOADED,

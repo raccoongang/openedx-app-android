@@ -1,7 +1,6 @@
 package org.openedx.core.module.download
 
 import org.openedx.core.module.db.DownloadModel
-import org.openedx.core.module.db.DownloadedState
 import org.openedx.core.module.db.FileType
 import java.io.File
 
@@ -18,7 +17,9 @@ internal fun unpackedFolder(path: String) = File(path.removeSuffix(UNPACKED_SUFF
  */
 fun DownloadModel.openableVersion(): DownloadModel? = when {
     downloadedState.isDownloaded -> this
-    type == FileType.X_BLOCK -> unpackedFolder(path).takeIf { File(it, INDEX_PAGE).isFile }?.let { copy(path = it.path) }
+    type == FileType.X_BLOCK -> unpackedFolder(path)
+        .takeIf { File(it, INDEX_PAGE).isFile }
+        ?.let { copy(path = it.path) }
     else -> null
 }
 
