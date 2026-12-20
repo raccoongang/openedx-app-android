@@ -228,9 +228,9 @@ class DownloadsViewModel(
         logEvent(DownloadsAnalyticsEvent.CANCEL_DOWNLOAD_CLICKED)
         viewModelScope.launch {
             downloadJobs[courseId]?.cancel()
-            interactor.getDownloadModelsByCourseIds(courseId)
+            val unfinished = interactor.getDownloadModelsByCourseIds(courseId)
                 .filter { it.downloadedState.isWaitingOrDownloading }
-                .forEach { removeBlockDownloadModel(it.id) }
+            cancelBlockDownloadModels(unfinished.map { it.id })
         }
     }
 

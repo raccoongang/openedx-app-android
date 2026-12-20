@@ -148,9 +148,9 @@ class CourseOfflineViewModel(
 
     fun removeDownloadModel() {
         viewModelScope.launch {
-            courseInteractor.getAllDownloadModels()
+            val unfinished = courseInteractor.getAllDownloadModels()
                 .filter { it.courseId == courseId && it.downloadedState.isWaitingOrDownloading }
-                .forEach { removeBlockDownloadModel(it.id) }
+            cancelBlockDownloadModels(unfinished.map { it.id })
         }
     }
 

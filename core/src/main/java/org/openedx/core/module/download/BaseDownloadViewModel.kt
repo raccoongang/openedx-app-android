@@ -209,6 +209,13 @@ abstract class BaseDownloadViewModel(
         }
     }
 
+    /** Cancels the unfinished downloads [blockIds]: a block's update goes back to the version it had. */
+    fun cancelBlockDownloadModels(blockIds: List<String>) {
+        viewModelScope.launch {
+            workerController.cancelModels(blockIds)
+        }
+    }
+
     fun removeBlockDownloadModel(blockId: String) {
         viewModelScope.launch {
             workerController.removeModel(blockId)

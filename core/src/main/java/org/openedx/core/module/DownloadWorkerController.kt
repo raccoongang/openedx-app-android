@@ -64,6 +64,24 @@ class DownloadWorkerController(
         removeModels(listOf(id))
     }
 
+    /**
+     * Cancels the downloads [ids] that are queued or in progress. A block's update cancelled this way goes back to the
+     * version it had, still unpacked on the device; anything else is removed as [removeModels] removes it.
+     */
+    suspend fun cancelModels(ids: List<String>) {
+        val unfinished = getDownloadModelsById(ids).filter { it.downloadedState.isWaitingOrDownloading }
+        val restored = withContext(Dispatchers.IO) { unfinished.mapNotNull { downloadHelper.previousVersion(it) } }
+        if (restored.isNotEmpty()) {
+            val restoredIds = restored.map { it.id }.toSet()
+            downloadDao.insertDownloadModel(restored.map { DownloadModelEntity.createFrom(it) })
+            // the worker sees its download cancelled and the row back at the previous version, which it leaves
+            if (unfinished.any { it.id in restoredIds && it.downloadedState == DownloadedState.DOWNLOADING }) {
+                fileDownloader.cancelDownloading()
+            }
+        }
+        removeModels(unfinished.map { it.id } - restored.map { it.id }.toSet())
+    }
+
     suspend fun removeModels(ids: List<String>) {
         // the site these downloads belong to, whichever is selected by the time their files are gone
         val namespace = namespaces.current

@@ -176,7 +176,8 @@ class DownloadWorker(
 
                 DownloadResult.CANCELED -> {
                     logEvent(DownloadsAnalyticsEvent.DOWNLOAD_CANCELLED)
-                    removeTask(downloadTask)
+                    // a cancelled update whose row went back to its previous version keeps it
+                    if (!isBackAtPreviousVersion(downloadTask)) removeTask(downloadTask)
                 }
 
                 DownloadResult.ERROR -> {
@@ -230,6 +231,10 @@ class DownloadWorker(
             downloadDao.updateDownloadModel(DownloadModelEntity.createFrom(previous))
         }
     }
+
+    private suspend fun isBackAtPreviousVersion(task: DownloadModel): Boolean = downloadDao.readAllData()
+        .map { it.mapToDomain() }
+        .any { it.id == task.id && it.path != task.path && it.downloadedState.isDownloaded }
 
     /** Removes the row of [task]; a block's files go with it, a video's stay as before. */
     private suspend fun removeTask(task: DownloadModel) {
