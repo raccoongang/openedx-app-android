@@ -80,7 +80,6 @@ class HtmlUnitFragment : Fragment() {
     }
     private var blockUrl: String = ""
     private var offlineUrl: String = ""
-    private var lastModified: String = ""
     private var fromDownloadedContent: Boolean = false
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
@@ -96,8 +95,7 @@ class HtmlUnitFragment : Fragment() {
         super.onCreate(savedInstanceState)
         blockUrl = requireArguments().getString(ARG_BLOCK_URL, "")
         offlineUrl = requireArguments().getString(ARG_OFFLINE_URL, "")
-        lastModified = requireArguments().getString(ARG_LAST_MODIFIED, "")
-        fromDownloadedContent = lastModified.isNotEmpty()
+        fromDownloadedContent = requireArguments().getBoolean(ARG_FROM_DOWNLOADED_CONTENT)
     }
 
     override fun onCreateView(
@@ -195,20 +193,20 @@ class HtmlUnitFragment : Fragment() {
         private const val ARG_COURSE_ID = "courseId"
         private const val ARG_BLOCK_URL = "blockUrl"
         private const val ARG_OFFLINE_URL = "offlineUrl"
-        private const val ARG_LAST_MODIFIED = "lastModified"
+        private const val ARG_FROM_DOWNLOADED_CONTENT = "fromDownloadedContent"
         fun newInstance(
             blockId: String,
             blockUrl: String,
             courseId: String,
             offlineUrl: String = "",
-            lastModified: String = ""
+            fromDownloadedContent: Boolean = false,
         ): HtmlUnitFragment {
             val fragment = HtmlUnitFragment()
             fragment.arguments = bundleOf(
                 ARG_BLOCK_ID to blockId,
                 ARG_BLOCK_URL to blockUrl,
                 ARG_OFFLINE_URL to offlineUrl,
-                ARG_LAST_MODIFIED to lastModified,
+                ARG_FROM_DOWNLOADED_CONTENT to fromDownloadedContent,
                 ARG_COURSE_ID to courseId
             )
             return fragment

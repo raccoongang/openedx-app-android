@@ -91,17 +91,13 @@ class CourseUnitContainerAdapter(
         noNetwork: Boolean,
         offlineUrl: String
     ): Fragment {
-        val lastModified = if (downloadedModel != null && noNetwork) {
-            downloadedModel.lastModified ?: ""
-        } else {
-            ""
-        }
         return HtmlUnitFragment.newInstance(
             block.id,
             block.studentViewUrl,
             viewModel.courseId,
             offlineUrl,
-            lastModified
+            // a version restored after a failed update has no last_modified, and still opens offline
+            fromDownloadedContent = downloadedModel != null && noNetwork,
         )
     }
 
