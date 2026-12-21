@@ -6,6 +6,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import org.openedx.core.domain.model.AgreementUrls
+import org.openedx.core.instance.Instance
 import org.openedx.core.instance.InstancesConfig
 import java.io.InputStreamReader
 
@@ -190,6 +191,12 @@ open class Config(private val configProperties: JsonObject) {
     protected open fun getObject(key: String): JsonElement? {
         return configProperties.get(key)
     }
+
+    /**
+     * The configuration of [instance] (the app-level one for `null`), whichever instance is selected. A config with
+     * no instances has only the app-level one.
+     */
+    open fun forInstance(instance: Instance?): Config = this
 
     /** The app-level `API_HOST_URL`, whichever instance is selected. */
     fun getAppLevelApiHostURL(): String = configProperties.get(API_HOST_URL)?.asString.orEmpty()

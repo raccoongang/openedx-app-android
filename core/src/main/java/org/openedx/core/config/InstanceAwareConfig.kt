@@ -4,6 +4,8 @@ import android.content.Context
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.openedx.core.instance.Instance
 import org.openedx.core.instance.InstanceProvider
 
@@ -16,7 +18,7 @@ import org.openedx.core.instance.InstanceProvider
  * feature flags such as What's New) always stay app-level.
  */
 open class InstanceAwareConfig(
-    appConfig: JsonObject,
+    private val appConfig: JsonObject,
     private val instanceProvider: InstanceProvider,
 ) : Config(appConfig) {
 
@@ -27,6 +29,8 @@ open class InstanceAwareConfig(
         val instance = instanceProvider.currentInstance
         return instance?.let { instanceValue(it, key) } ?: super.getObject(key)
     }
+
+    override fun forInstance(instance: Instance?): Config = InstanceAwareConfig(appConfig, Pinned(instance))
 
     private fun instanceValue(instance: Instance, key: String): JsonElement? {
         val config = instance.config
@@ -56,6 +60,12 @@ open class InstanceAwareConfig(
             ?: JsonObject()
         instanceComponents.entrySet().forEach { (key, value) -> merged.add(key, value) }
         return merged
+    }
+
+    /** One instance, selected for good. */
+    private class Pinned(override val currentInstance: Instance?) : InstanceProvider {
+        override val currentInstanceFlow: StateFlow<Instance?> = MutableStateFlow(currentInstance)
+        override val hasMultipleInstances: Boolean = false
     }
 
     companion object {

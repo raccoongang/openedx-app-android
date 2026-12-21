@@ -219,7 +219,7 @@ val appModule = module {
     single<DatesDao> { InstanceScopedDatesDao(get()) }
 
     single {
-        DownloadWorkerController(get(), get(), get(), get(), get())
+        DownloadWorkerController(get(), get(), get(), get(), get(), get())
     }
 
     single {

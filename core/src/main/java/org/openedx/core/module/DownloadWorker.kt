@@ -18,8 +18,8 @@ import kotlinx.coroutines.launch
 import org.koin.java.KoinJavaComponent.inject
 import org.openedx.core.R
 import org.openedx.core.instance.InstanceDatabases
+import org.openedx.core.instance.InstanceProvider
 import org.openedx.core.instance.RequestInstance
-import org.openedx.core.instance.StorageNamespace
 import org.openedx.core.instance.StorageNamespaceProvider
 import org.openedx.core.module.db.DownloadDao
 import org.openedx.core.module.db.DownloadModel
@@ -49,6 +49,7 @@ class DownloadWorker(
     private val notifier by inject<DownloadNotifier>(DownloadNotifier::class.java)
     private val databases: InstanceDatabases by inject(InstanceDatabases::class.java)
     private val namespaces: StorageNamespaceProvider by inject(StorageNamespaceProvider::class.java)
+    private val instanceProvider: InstanceProvider by inject(InstanceProvider::class.java)
     private val downloadHelper: DownloadHelper by inject(DownloadHelper::class.java)
     private val analytics: DownloadsAnalytics by inject(DownloadsAnalytics::class.java)
 
@@ -60,8 +61,13 @@ class DownloadWorker(
 
     private var currentDownload: DownloadModel? = null
 
-    /** The site whose queue is being worked through, starting with the one that enqueued us. */
-    private var namespace = StorageNamespace(inputData.getString(KEY_INSTANCE_KEY))
+    /**
+     * The site whose queue is being worked through, starting with the one that enqueued us: its key, which picks its
+     * host, token and token type, and the storage its queue lives in, shared with the app-level storage when the site
+     * inherited it.
+     */
+    private var siteKey: String? = inputData.getString(KEY_INSTANCE_KEY)
+    private var namespace = namespaces.namespaceFor(siteKey)
     private val downloadDao: DownloadDao
         get() = databases.downloadDao(namespace)
     private val isForSelectedSite: Boolean
@@ -174,7 +180,8 @@ class DownloadWorker(
             // Files queued on the site the learner switched to while this queue was running
             // would otherwise wait for the next change to their queue.
             if (!isForSelectedSite) {
-                namespace = namespaces.current
+                siteKey = instanceProvider.currentInstance?.key
+                namespace = namespaces.namespaceFor(siteKey)
                 newDownload()
             }
         }
@@ -185,7 +192,7 @@ class DownloadWorker(
      * Returns the result and the ids of those shared archives.
      */
     private suspend fun download(task: DownloadModel): Pair<DownloadResult, List<String>> {
-        val site = RequestInstance(namespace.instanceKey)
+        val site = RequestInstance(siteKey)
         val (sharedResult, sharedArchiveIds) =
             downloadHelper.fetchSharedArchives(task, fileDownloader, databases.courseDao(namespace), site)
         val result = if (sharedResult == DownloadResult.SUCCESS) {
@@ -216,7 +223,8 @@ class DownloadWorker(
         const val WORKER_TAG = "downloadWorker"
         private const val KEY_INSTANCE_KEY = "instance_key"
 
-        fun inputData(namespace: StorageNamespace): Data = workDataOf(KEY_INSTANCE_KEY to namespace.instanceKey)
+        /** Input of a worker for the queue of the site [instanceKey], `null` for no instance. */
+        fun inputData(instanceKey: String?): Data = workDataOf(KEY_INSTANCE_KEY to instanceKey)
 
         private const val CHANNEL_ID = "download_channel_ID"
         private const val CHANNEL_NAME = "download_channel_name"

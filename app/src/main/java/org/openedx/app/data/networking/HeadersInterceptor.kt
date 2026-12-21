@@ -23,11 +23,12 @@ class HeadersInterceptor(
         val request = request()
         proceed(
             request.newBuilder().apply {
-                // The token of the site the request belongs to, and only to that site's host.
+                // The token of the site the request belongs to, of that site's type, and only to that site's host.
                 val site = siteOf(request)
+                val siteConfig = configOf(site)?.takeIf { request.isTo(it) }
                 val token = preferencesManager.accessToken(site.instanceKey)
-                if (token.isNotEmpty() && request.header(AUTHORIZATION) == null && targets(request, site)) {
-                    addHeader(AUTHORIZATION, "${config.getAccessTokenType()} $token")
+                if (token.isNotEmpty() && request.header(AUTHORIZATION) == null && siteConfig != null) {
+                    addHeader(AUTHORIZATION, "${siteConfig.getAccessTokenType()} $token")
                 }
 
                 addHeader("Accept", "application/json")
@@ -39,24 +40,23 @@ class HeadersInterceptor(
     }
 
     /** Whether [request] goes to the host of the site it belongs to: the one it is tagged with, or the selected one. */
-    fun targetsItsSite(request: Request): Boolean = targets(request, siteOf(request))
+    fun targetsItsSite(request: Request): Boolean = configOf(siteOf(request))?.let { request.isTo(it) } == true
 
     private fun siteOf(request: Request): RequestInstance =
         request.tag(RequestInstance::class.java) ?: RequestInstance(instanceProvider.currentInstance?.key)
 
-    private fun targets(request: Request, site: RequestInstance): Boolean {
-        val siteUrl = when (val key = site.instanceKey) {
-            null -> config.getApiHostURL()
-            // A site no longer in the catalog has no known host: send its token nowhere.
-            else -> instanceByKey(key)?.apiHostUrl ?: return false
-        }
-        val siteHost = siteUrl.toHttpUrlOrNull()
-        return when {
-            // An unparseable configured host can't be compared; keep the previous behavior.
-            siteHost == null -> true
-            else -> request.url.isSameOrigin(siteHost)
-        }
+    /**
+     * The configuration of [site], whichever site is selected: the app-level one for no instance, none for a site no
+     * longer in the catalog.
+     */
+    private fun configOf(site: RequestInstance): Config? = when (val key = site.instanceKey) {
+        null -> config.forInstance(null)
+        else -> instanceByKey(key)?.let(config::forInstance)
     }
+
+    /** Whether this request goes to the host of [siteConfig]; a host that does not parse matches nothing. */
+    private fun Request.isTo(siteConfig: Config): Boolean =
+        siteConfig.getApiHostURL().toHttpUrlOrNull()?.let(url::isSameOrigin) == true
 
     private companion object {
         const val AUTHORIZATION = "Authorization"

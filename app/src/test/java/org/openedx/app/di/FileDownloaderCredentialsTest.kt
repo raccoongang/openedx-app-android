@@ -1,5 +1,6 @@
 package org.openedx.app.di
 
+import com.google.gson.JsonObject
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
@@ -21,6 +22,7 @@ import org.openedx.app.data.networking.HeadersInterceptor
 import org.openedx.app.data.networking.InstanceHostInterceptor
 import org.openedx.app.data.networking.OauthRefreshTokenAuthenticator
 import org.openedx.core.config.Config
+import org.openedx.core.config.InstanceAwareConfig
 import org.openedx.core.data.storage.CorePreferences
 import org.openedx.core.instance.Instance
 import org.openedx.core.instance.InstanceProvider
@@ -59,14 +61,17 @@ class FileDownloaderCredentialsTest {
         every { preferences.accessToken(any()) } answers { firstArg<String?>()?.let { "token-$it" } ?: "token" }
         every { preferences.refreshToken(any()) } returns "refresh"
         every { preferences.accessTokenExpiresAt } returns Long.MAX_VALUE
-        val config = mockk<Config> {
-            every { getApiHostURL() } returns "$lmsUrl/"
-            every { getAccessTokenType() } returns "JWT"
-            every { getOAuthClientId() } returns "client"
-        }
         val provider = mockk<InstanceProvider> { every { currentInstance } answers { selected } }
+        val config = InstanceAwareConfig(
+            JsonObject().apply {
+                addProperty("API_HOST_URL", "$lmsUrl/")
+                addProperty("TOKEN_TYPE", "JWT")
+                addProperty("OAUTH_CLIENT_ID", "client")
+            },
+            provider,
+        )
         val appData = AppData(appName = "Test", applicationId = "org.example.app", versionName = "1.0")
-        startKoin { modules(module { single { config } }) }
+        startKoin { modules(module { single<Config> { config } }) }
         downloader = FileDownloader(
             downloadClient(
                 InstanceHostInterceptor("$lmsUrl/", provider) { instances[it] },
@@ -235,6 +240,48 @@ class FileDownloaderCredentialsTest {
         assertEquals(0, lms.requestCount)
     }
 
+    @Test
+    fun `a download of the app-level site queued before a switch keeps that site's host and token type`() {
+        instances["a"] = site("a", lmsUrl) // the app-level site, whose session is the app-level storage
+        instances["b"] = site("b", siteBUrl, tokenType = "Bearer")
+        selected = instances["b"] // the learner switched after the download was queued
+        lms.enqueue(MockResponse().setBody("archive"))
+
+        val (result, _) = download("$lmsUrl/archive", RequestInstance("a"))
+
+        assertEquals(DownloadResult.SUCCESS, result)
+        assertEquals("JWT token-a", lms.next().getHeader("Authorization"))
+        assertEquals(0, siteB.requestCount)
+    }
+
+    @Test
+    fun `a download of no instance gets the app-level token on the app-level host only, whatever is selected`() {
+        instances["b"] = site("b", siteBUrl, tokenType = "Bearer")
+        selected = instances["b"]
+        lms.enqueue(MockResponse().setBody("archive"))
+        siteB.enqueue(MockResponse().setBody("archive"))
+
+        val (toApp, _) = download("$lmsUrl/archive", RequestInstance(null))
+        val (toSelected, _) = download("$siteBUrl/archive", RequestInstance(null))
+
+        assertEquals(DownloadResult.SUCCESS, toApp)
+        assertEquals(DownloadResult.SUCCESS, toSelected)
+        assertEquals("JWT token", lms.next().getHeader("Authorization"))
+        assertNull(siteB.next().getHeader("Authorization"))
+    }
+
+    @Test
+    fun `the selected site's download carries its own token type`() {
+        instances["b"] = site("b", siteBUrl, tokenType = "Bearer")
+        selected = instances["b"]
+        siteB.enqueue(MockResponse().setBody("archive"))
+
+        val (result, _) = download("$siteBUrl/archive", RequestInstance("b"))
+
+        assertEquals(DownloadResult.SUCCESS, result)
+        assertEquals("Bearer token-b", siteB.next().getHeader("Authorization"))
+    }
+
     private fun download(url: String, site: RequestInstance? = null): Pair<DownloadResult, File> {
         val file = File(folder.root, "download")
         return runBlocking { downloader.download(url, file.path, site) } to file
@@ -244,9 +291,12 @@ class FileDownloaderCredentialsTest {
         const val TOKEN_EXPIRED = """{"detail": "Token has expired."}"""
         const val NEW_TOKEN = """{"access_token": "new", "refresh_token": "refresh2", "expires_in": 3600}"""
 
-        fun site(key: String, url: String) = mockk<Instance> {
+        /** A site of the catalog at [url], with a token type of its own when [tokenType] is set. */
+        fun site(key: String, url: String, tokenType: String? = null) = mockk<Instance> {
             every { this@mockk.key } returns key
             every { apiHostUrl } returns "$url/"
+            every { oAuthClientId } returns "client-$key"
+            every { config } returns JsonObject().apply { tokenType?.let { addProperty("TOKEN_TYPE", it) } }
         }
 
         /** The next request the server received; fails at once instead of waiting when none arrived. */

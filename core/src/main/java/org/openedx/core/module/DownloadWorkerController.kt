@@ -7,6 +7,7 @@ import androidx.work.WorkManager
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import org.openedx.core.instance.InstanceProvider
 import org.openedx.core.instance.StorageNamespaceProvider
 import org.openedx.core.module.db.DownloadDao
 import org.openedx.core.module.db.DownloadModel
@@ -21,6 +22,7 @@ class DownloadWorkerController(
     private val fileDownloader: FileDownloader,
     private val namespaces: StorageNamespaceProvider,
     private val downloadHelper: DownloadHelper,
+    private val instanceProvider: InstanceProvider,
 ) {
 
     private val workManager = WorkManager.getInstance(context)
@@ -37,7 +39,7 @@ class DownloadWorkerController(
                     if (!isWorkScheduled(DownloadWorker.WORKER_TAG)) {
                         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                             .addTag(DownloadWorker.WORKER_TAG)
-                            .setInputData(DownloadWorker.inputData(namespaces.current))
+                            .setInputData(DownloadWorker.inputData(instanceProvider.currentInstance?.key))
                             .build()
                         workManager.enqueue(request)
                     }

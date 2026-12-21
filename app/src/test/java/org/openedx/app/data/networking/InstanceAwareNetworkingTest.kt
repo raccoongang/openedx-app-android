@@ -20,6 +20,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.openedx.core.config.Config
+import org.openedx.core.config.InstanceAwareConfig
 import org.openedx.core.data.storage.CorePreferences
 import org.openedx.core.instance.Instance
 import org.openedx.core.instance.InstanceProvider
@@ -130,10 +131,13 @@ class InstanceAwareNetworkingTest {
     private val catalog = listOf(alpha, beta).associateBy { it.key }
 
     private fun headersInterceptor(provider: InstanceProvider): HeadersInterceptor {
-        val config = mockk<Config> {
-            every { getAccessTokenType() } returns "JWT"
-            every { getApiHostURL() } returns appBase
-        }
+        val config = InstanceAwareConfig(
+            JsonObject().apply {
+                addProperty("API_HOST_URL", appBase)
+                addProperty("TOKEN_TYPE", "JWT")
+            },
+            provider,
+        )
         val preferences = mockk<CorePreferences> {
             every { accessToken(any()) } answers { "token-${firstArg<String?>() ?: "app"}" }
         }

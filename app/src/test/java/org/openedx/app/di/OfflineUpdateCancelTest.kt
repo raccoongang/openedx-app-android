@@ -1,6 +1,7 @@
 package org.openedx.app.di
 
 import androidx.work.WorkManager
+import com.google.gson.JsonObject
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -30,6 +31,7 @@ import org.openedx.app.data.networking.HeadersInterceptor
 import org.openedx.app.data.networking.InstanceHostInterceptor
 import org.openedx.app.data.networking.OauthRefreshTokenAuthenticator
 import org.openedx.core.config.Config
+import org.openedx.core.config.InstanceAwareConfig
 import org.openedx.core.data.storage.CorePreferences
 import org.openedx.core.instance.InstanceProvider
 import org.openedx.core.instance.RequestInstance
@@ -95,14 +97,17 @@ class OfflineUpdateCancelTest {
             every { accessToken(any()) } returns "token"
             every { accessTokenExpiresAt } returns Long.MAX_VALUE
         }
-        val config = mockk<Config> {
-            every { getApiHostURL() } returns "$lmsUrl/"
-            every { getAccessTokenType() } returns "JWT"
-            every { getOAuthClientId() } returns "client"
-        }
         val provider = mockk<InstanceProvider> { every { currentInstance } returns null }
+        val config = InstanceAwareConfig(
+            JsonObject().apply {
+                addProperty("API_HOST_URL", "$lmsUrl/")
+                addProperty("TOKEN_TYPE", "JWT")
+                addProperty("OAUTH_CLIENT_ID", "client")
+            },
+            provider,
+        )
         val appData = AppData(appName = "Test", applicationId = "org.example.app", versionName = "1.0")
-        startKoin { modules(module { single { config } }) }
+        startKoin { modules(module { single<Config> { config } }) }
         downloader = FileDownloader(
             downloadClient(
                 InstanceHostInterceptor("$lmsUrl/", provider) { null },
@@ -119,7 +124,14 @@ class OfflineUpdateCancelTest {
         backDaoWithTable()
         mockkObject(WorkManager)
         every { WorkManager.getInstance(any()) } returns mockk(relaxed = true)
-        controller = DownloadWorkerController(mockk(relaxed = true), downloadDao, downloader, namespaces, helper)
+        controller = DownloadWorkerController(
+            mockk(relaxed = true),
+            downloadDao,
+            downloader,
+            namespaces,
+            helper,
+            instanceProvider = provider,
+        )
     }
 
     @After
