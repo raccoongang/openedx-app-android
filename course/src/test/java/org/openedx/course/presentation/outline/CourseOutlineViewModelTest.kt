@@ -16,6 +16,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -32,9 +33,13 @@ import org.openedx.core.CoreMocks
 import org.openedx.core.config.Config
 import org.openedx.core.data.storage.CorePreferences
 import org.openedx.core.domain.model.CourseComponentStatus
+import org.openedx.core.domain.model.OfflineDownload
 import org.openedx.core.module.DownloadWorkerController
 import org.openedx.core.module.db.DownloadDao
+import org.openedx.core.module.db.DownloadModel
 import org.openedx.core.module.db.DownloadModelEntity
+import org.openedx.core.module.db.DownloadedState
+import org.openedx.core.module.db.FileType
 import org.openedx.core.module.download.DownloadHelper
 import org.openedx.core.presentation.CoreAnalytics
 import org.openedx.core.presentation.CoreAnalyticsEvent
@@ -48,6 +53,7 @@ import org.openedx.course.presentation.CourseRouter
 import org.openedx.foundation.presentation.UIMessage
 import org.openedx.foundation.system.ResourceManager
 import org.openedx.foundation.utils.FileUtil
+import java.io.File
 import java.net.UnknownHostException
 import org.openedx.foundation.R as foundationR
 
@@ -264,6 +270,77 @@ class CourseOutlineViewModelTest {
             assert(message.await() == null)
             assert(viewModel.uiState.value is CourseContentAllUIState.CourseData)
         }
+
+    @Test
+    fun `an outdated block whose previous version could not be moved keeps its row`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val next = refreshWithOutdatedBlock(carriedOver = false)
+
+            coVerify(exactly = 0) { workerController.saveModels(listOf(next)) }
+        }
+
+    @Test
+    fun `an outdated block whose previous version moved is queued for its update`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val next = refreshWithOutdatedBlock(carriedOver = true)
+
+            // the structure loads twice and the mocked rows never change, so each load finds the block outdated
+            coVerify(atLeast = 1) { workerController.saveModels(listOf(next)) }
+        }
+
+    /**
+     * Loads a course whose HTML block has a newer archive than the downloaded one, with the previous version's move
+     * to where the newer one unpacks succeeding or not. Returns the newer version's row.
+     */
+    private fun TestScope.refreshWithOutdatedBlock(carriedOver: Boolean): DownloadModel {
+        val block = CoreMocks.mockChapterBlock.copy(
+            id = "html",
+            offlineDownload = OfflineDownload("https://lms/new.zip", lastModified = "2", fileSize = 10),
+        )
+        val previous = CoreMocks.mockDownloadModel.copy(
+            id = "html",
+            path = "/downloads/old.zip-unzipped",
+            type = FileType.X_BLOCK,
+            downloadedState = DownloadedState.DOWNLOADED,
+            lastModified = "1",
+        )
+        val next =
+            previous.copy(path = "/downloads/new.zip", downloadedState = DownloadedState.WAITING, lastModified = "2")
+        val structure = CoreMocks.mockCourseStructure.copy(blockData = CoreMocks.mockCourseStructure.blockData + block)
+        coEvery { interactor.getCourseStructureFlow(any(), any()) } returns flowOf(structure)
+        coEvery { interactor.getCourseStatusFlow(any(), any()) } returns flowOf(CourseComponentStatus("id"))
+        coEvery { interactor.getAllDownloadModels() } returns listOf(previous)
+        coEvery { downloadDao.getAllDataFlow() } returns flowOf(listOf(DownloadModelEntity.createFrom(previous)))
+        every { networkConnection.isOnline() } returns true
+        every { config.getCourseUIConfig().isCourseDropdownNavigationEnabled } returns false
+        every { fileUtil.getExternalAppDir() } returns File("/downloads")
+        every { downloadHelper.generateDownloadModelFromBlock(any(), block, any()) } returns next
+        every { downloadHelper.carryOverPreviousVersion(previous, next) } returns carriedOver
+        coEvery { workerController.saveModels(any()) } returns Unit
+
+        CourseContentAllViewModel(
+            "",
+            "",
+            config,
+            interactor,
+            resourceManager,
+            notifier,
+            networkConnection,
+            preferencesManager,
+            analytics,
+            downloadDialogManager,
+            fileUtil,
+            courseRouter,
+            coreAnalytics,
+            downloadDao,
+            workerController,
+            downloadHelper,
+        ).getCourseData()
+        advanceUntilIdle()
+
+        verify { downloadHelper.carryOverPreviousVersion(previous, next) }
+        return next
+    }
 
     @Test
     fun `getCourseDataInternal success without internet connection`() =

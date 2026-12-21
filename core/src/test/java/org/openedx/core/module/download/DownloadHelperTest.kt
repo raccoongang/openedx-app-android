@@ -422,11 +422,44 @@ class DownloadHelperTest {
         val previous = block(File(downloads, "old.zip-unzipped")).copy(downloadedState = DownloadedState.DOWNLOADED)
         val next = block(File(downloads, "new.zip")).copy(downloadedState = DownloadedState.WAITING)
 
-        helper.carryOverPreviousVersion(previous, next)
+        assertTrue(helper.carryOverPreviousVersion(previous, next))
 
         assertFalse(File(downloads, "old.zip-unzipped").exists())
         assertEquals(File(downloads, "new.zip-unzipped").path, next.openableVersion()?.path)
         assertEquals(listOf("a87e"), helper.previousVersion(next)?.sharedArchiveIds)
+    }
+
+    @Test
+    fun `an update whose previous version cannot be moved is not queued, and the block still opens that version`() {
+        folder("old.zip-unzipped", "index.html" to "v1")
+        val previous = block(File(downloads, "old.zip-unzipped")).copy(downloadedState = DownloadedState.DOWNLOADED)
+        val next = block(File(downloads, "new.zip")).copy(downloadedState = DownloadedState.WAITING)
+
+        downloads.setWritable(false) // nothing can be moved in the download folder
+        val carried = try {
+            helper.carryOverPreviousVersion(previous, next)
+        } finally {
+            downloads.setWritable(true)
+        }
+
+        assertFalse(carried)
+        assertEquals("v1", File(previous.openableVersion()!!.path, "index.html").readText())
+        assertFalse(File(downloads, "new.zip-unzipped").exists())
+    }
+
+    @Test
+    fun `what an earlier attempt left where the update unpacks makes way for the previous version`() {
+        folder("old.zip-unzipped", "index.html" to "v1")
+        folder("new.zip-unzipped", "index.html" to "left over")
+        val previous = block(File(downloads, "old.zip-unzipped")).copy(downloadedState = DownloadedState.DOWNLOADED)
+        val next = block(File(downloads, "new.zip")).copy(downloadedState = DownloadedState.WAITING)
+
+        val carried = helper.carryOverPreviousVersion(previous, next)
+
+        assertTrue(carried)
+        assertFalse(File(downloads, "old.zip-unzipped").exists())
+        assertEquals("v1", File(next.openableVersion()!!.path, "index.html").readText())
+        assertEquals("v1", File(helper.previousVersion(next)!!.path, "index.html").readText())
     }
 
     @Test
@@ -438,7 +471,7 @@ class DownloadHelperTest {
         archive.writeBytes(bytes.toByteArray(Charsets.ISO_8859_1))
         val next = block(archive).copy(downloadedState = DownloadedState.DOWNLOADING)
 
-        helper.carryOverPreviousVersion(previous, next)
+        assertTrue(helper.carryOverPreviousVersion(previous, next))
         val unpacked = runBlocking { helper.updateDownloadStatus(next) }
 
         assertNull(unpacked)

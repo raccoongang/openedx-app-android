@@ -465,15 +465,15 @@ class CourseContentAllViewModel(
                     val folder = fileUtil.getExternalAppDir().path
                     // Each block's downloaded row is replaced by its update's row in one write, right after its
                     // previous version moved to where the update unpacks: leaving the screen in between must not
-                    // leave a block whose row points at neither.
+                    // leave a block whose row points at neither. A block whose previous version could not be moved
+                    // keeps its row, and stays outdated for the next refresh.
                     withContext(Dispatchers.IO + NonCancellable) {
                         outdatedBlockIds.forEach { blockId ->
                             val previous = savedDownloadModelsMap.getValue(blockId)
                             val block = xBlocks.first { it.id == blockId }
-                            downloadHelper.generateDownloadModelFromBlock(folder, block, courseId)?.let { next ->
-                                downloadHelper.carryOverPreviousVersion(previous, next)
-                                workerController.saveModels(listOf(next))
-                            }
+                            downloadHelper.generateDownloadModelFromBlock(folder, block, courseId)
+                                ?.takeIf { next -> downloadHelper.carryOverPreviousVersion(previous, next) }
+                                ?.let { next -> workerController.saveModels(listOf(next)) }
                         }
                     }
                 }

@@ -126,14 +126,18 @@ class DownloadHelper(
      * previous version's unpacked folder to where the newer one will unpack, when the archive's URL, and so its
      * folder, changed. The previous version then stays the one to open until the newer one replaces it, and is the
      * one a failed update goes back to ([previousVersion]). Its page keeps loading the site's shared archives from
-     * `../shared/`, the same folder.
+     * `../shared/`, the same folder. What an earlier attempt left where the newer one unpacks is no version the block
+     * has, and makes way.
+     *
+     * Returns whether [next] may be queued: false when the previous version could not be moved, and is still where
+     * [previous] points, so that its row stays until a later refresh tries again.
      */
-    fun carryOverPreviousVersion(previous: DownloadModel, next: DownloadModel) {
-        if (previous.type != FileType.X_BLOCK || next.type != FileType.X_BLOCK) return
+    fun carryOverPreviousVersion(previous: DownloadModel, next: DownloadModel): Boolean {
         val from = unpackedFolder(previous.path)
         val to = unpackedFolder(next.path)
-        if (from == to || !File(from, INDEX_PAGE).isFile || to.exists()) return
-        from.renameTo(to)
+        val hasVersionToMove = previous.type == FileType.X_BLOCK && next.type == FileType.X_BLOCK &&
+            from != to && File(from, INDEX_PAGE).isFile
+        return !hasVersionToMove || (!to.exists() || to.deleteRecursively()) && from.renameTo(to)
     }
 
     /**
